@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { formatearLempiras } from "@/lib/formato";
-import { calcularPago, parsearMonto, type DatosPago } from "@/lib/cobro/pago";
+import { calcularPago, parsearMonto, validarTarjeta, type DatosPago } from "@/lib/cobro/pago";
 import type { ClienteResumen } from "@/lib/api/fiado";
 import { SelectorCliente, type ClienteElegido } from "./selector-cliente";
 
@@ -48,6 +48,8 @@ export function DialogoPago({
   const [tarjeta, setTarjeta] = useState("");
   const [fiado, setFiado] = useState("");
   const [cliente, setCliente] = useState<ClienteElegido | null>(null);
+  const [ultimos4, setUltimos4] = useState("");
+  const [titular, setTitular] = useState("");
 
   // ---------- Armar el pago según el modo ----------
   const recibidoNum = parsearMonto(recibido);
@@ -67,13 +69,24 @@ export function DialogoPago({
   const resultado = calcularPago(total, datos);
   const necesitaCliente = datos.fiado > 0;
   const faltaCliente = necesitaCliente && !cliente;
+  // Si una parte se paga con tarjeta, se piden los últimos 4 dígitos y el titular.
+  const pideTarjeta = datos.tarjeta > 0;
+  const errorTarjeta = pideTarjeta ? validarTarjeta(ultimos4, titular) : null;
   const efectivoDebido = Math.max(0, total - datos.tarjeta - datos.fiado);
-  const puedeConfirmar = montosValidos && resultado.ok && !faltaCliente && !guardando;
+  const puedeConfirmar =
+    montosValidos && resultado.ok && !faltaCliente && !errorTarjeta && !guardando;
 
   function confirmar(e: React.FormEvent) {
     e.preventDefault();
     if (!puedeConfirmar) return;
-    onConfirmar(datos, necesitaCliente ? cliente : null);
+    const pago: DatosPago = pideTarjeta
+      ? {
+          ...datos,
+          tarjetaUltimos4: ultimos4.trim(),
+          tarjetaTitular: titular.trim().replace(/\s+/g, " "),
+        }
+      : datos;
+    onConfirmar(pago, necesitaCliente ? cliente : null);
   }
 
   // Botones rápidos: monto exacto y los billetes que alcanzan para pagar.
@@ -122,6 +135,51 @@ export function DialogoPago({
           <div className="grid grid-cols-2 gap-3">
             <CampoMonto id="tarjeta" etiqueta="Con tarjeta" valor={tarjeta} onCambiar={setTarjeta} autoFocus />
             <CampoMonto id="fiado" etiqueta="Fiado" valor={fiado} onCambiar={setFiado} />
+          </div>
+        )}
+
+        {pideTarjeta && (
+          <div className="flex flex-col gap-2">
+            <div className="grid grid-cols-3 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="ultimos4" className="text-sm font-medium">
+                  Últimos 4 dígitos
+                </label>
+                <div className="flex h-11 items-center rounded-lg border border-borde focus-within:border-marca focus-within:ring-2 focus-within:ring-marca/30">
+                  <span className="pl-3 font-mono text-texto-suave">****</span>
+                  <input
+                    id="ultimos4"
+                    value={ultimos4}
+                    onChange={(e) => setUltimos4(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    autoFocus={modo === "tarjeta"}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="1234"
+                    className="h-full w-full bg-transparent px-2 font-mono text-lg font-semibold tracking-widest outline-none"
+                  />
+                </div>
+              </div>
+              <div className="col-span-2 flex flex-col gap-1.5">
+                <label htmlFor="titular" className="text-sm font-medium">
+                  Nombre del titular
+                </label>
+                <input
+                  id="titular"
+                  value={titular}
+                  onChange={(e) => setTitular(e.target.value)}
+                  maxLength={80}
+                  autoComplete="off"
+                  placeholder="Como aparece en la tarjeta"
+                  className="h-11 rounded-lg border border-borde px-3 outline-none focus:border-marca focus:ring-2 focus:ring-marca/30"
+                />
+              </div>
+            </div>
+            <p className="text-xs text-texto-suave">
+              Solo se guardan estos dos datos, por si el cliente pregunta. Nunca pida el número completo ni el código de seguridad.
+            </p>
+            {errorTarjeta && (ultimos4 !== "" || titular !== "") && (
+              <p className="text-sm font-medium text-aviso">{errorTarjeta}</p>
+            )}
           </div>
         )}
 
