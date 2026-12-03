@@ -206,10 +206,8 @@ export class SalesService {
         // Serializar las ventas de esta caja para evitar
         // números de factura duplicados.
         await tx.$queryRaw<Array<{ id: number }>>`
-          SELECT id
-          FROM cash_register_sessions
-          WHERE id = ${openSession.id}
-          FOR UPDATE
+          UPDATE cash_register_sessions SET status = status
+          WHERE id = ${openSession.id} RETURNING id
         `;
 
         const currentSession = await tx.cashRegisterSession.findUnique({
