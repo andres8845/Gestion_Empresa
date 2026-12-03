@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { MovementType } from '../generated/prisma/enums.js';
 import { SESSION_TTL_MS } from '../auth/auth.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { setAuditContext } from '../prisma/audit-context.js';
 import { CreateStockEntryDto } from './dto/create-stock-entry.dto.js';
 import { CreateStockAdjustmentDto } from './dto/create-stock-adjustment.dto.js';
 import { StockMovementQueryDto } from './dto/stock-movement-query.dto.js';
@@ -79,6 +80,7 @@ export class StockMovementsService {
         }
 
       // Actualizar el inventario mediante incremento atómico.
+      await setAuditContext(tx, userId, 'entrada_mercaderia');
       const updatedProduct = await tx.product.update({
         where: { id: product.id },
         data: {
@@ -192,6 +194,7 @@ export class StockMovementsService {
         });
       }
 
+      await setAuditContext(tx, userId, 'ajuste_stock');
       const updatedProduct = await tx.product.update({
         where: { id: product.id },
         data: {

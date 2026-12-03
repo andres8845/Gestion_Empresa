@@ -64,6 +64,16 @@ enum AuditAction {
   cambio_precio
   ajuste_stock
   eliminacion_fiado
+  creacion_producto
+  edicion_producto
+  entrada_mercaderia
+  apertura_caja
+  registro_venta
+  abono_fiado
+  inicio_sesion
+  renovacion_sesion
+  invalidacion_sesion
+  cierre_sesion
 
   @@map("audit_action")
 }
@@ -102,16 +112,22 @@ model AuthSession {
 }
 
 model AuditLog {
-  id          Int         @id @default(autoincrement())
-  userId      Int         @map("user_id")
-  action      AuditAction
-  targetTable String      @map("target_table")
-  targetId    Int?        @map("target_id")
-  details     String?     @db.Text
-  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamp(6)
+  id            Int         @id @default(autoincrement())
+  userId        Int         @map("user_id")
+  action        AuditAction
+  targetTable   String      @map("target_table")
+  targetId      Int?        @map("target_id")
+  targetKey     String?     @map("target_key")
+  operation     String?
+  changes       Json?
+  transactionId String?     @map("transaction_id")
+  details       String?     @db.Text
+  createdAt     DateTime    @default(now()) @map("created_at") @db.Timestamp(6)
 
   user User @relation(fields: [userId], references: [id])
 
+  @@index([action, targetTable])
+  @@index([transactionId])
   @@map("audit_logs")
 }
 

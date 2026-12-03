@@ -4,6 +4,7 @@ import type { INestApplication } from '@nestjs/common';
 import request from 'supertest';
 import { hash } from 'bcryptjs';
 import { AppModule } from '../src/app.module.js';
+import { setAuditContext } from '../src/prisma/audit-context.js';
 import { PrismaService } from '../src/prisma/prisma.service.js';
 
 const testDatabaseUrl = process.env.AUTH_TEST_DATABASE_URL;
@@ -41,6 +42,7 @@ describe.skipIf(!testDatabaseUrl)('Authentication with isolated PostgreSQL', () 
       if (prisma && testUserId !== undefined) {
         try {
           await prisma.authSession.deleteMany({ where: { userId: testUserId } });
+          await prisma.auditLog.deleteMany({ where: { userId: testUserId } });
         } finally {
           await prisma.user.deleteMany({ where: { id: testUserId } });
         }
@@ -63,10 +65,17 @@ describe.skipIf(!testDatabaseUrl)('Authentication with isolated PostgreSQL', () 
     expect(persisted?.tokenHash).toBe(tokenHash);
     expect(persisted?.tokenHash).not.toBe(token);
 
+    const olderActivity = new Date(persisted!.lastActivity.getTime() - 60_000);
+    await prisma!.$transaction(async (tx) => {
+      await setAuditContext(tx, testUserId!, 'renovacion_sesion');
+      await tx.authSession.update({ where: { tokenHash }, data: { lastActivity: olderActivity } });
+    });
     await request(server).get('/auth/yo').set('Cookie', cookie).expect(200).expect(({ body }) => {
       expect(body.data).toEqual({ id: testUserId, username, isActive: true });
       expect(JSON.stringify(body)).not.toContain('passwordHash');
     });
+    const renewed = await prisma!.authSession.findUniqueOrThrow({ where: { tokenHash } });
+    expect(renewed.lastActivity.getTime()).toBeGreaterThan(olderActivity.getTime());
     await request(server).get('/users/authorized').set('Cookie', cookie).expect(200).expect(({ body }) => {
       expect(body.data).toContainEqual({ id: testUserId, username, isActive: true });
       expect(JSON.stringify(body)).not.toContain('passwordHash');
@@ -86,5 +95,28 @@ describe.skipIf(!testDatabaseUrl)('Authentication with isolated PostgreSQL', () 
     });
     await request(server).get('/auth/yo').set('Cookie', expiringCookie).expect(401);
     expect(await prisma!.authSession.findUnique({ where: { tokenHash: expiringHash } })).toBeNull();
+
+    await prisma!.$transaction(async (tx) => {
+      const expiredSession = await tx.authSession.create({ data: {
+        userId: testUserId!, tokenHash: expiringHash, expiresAt: olderActivity,
+      } });
+      await setAuditContext(tx, testUserId!, 'invalidacion_sesion');
+      await tx.authSession.delete({ where: { id: expiredSession.id } });
+    });
+
+    const audit = await prisma!.auditLog.findMany({
+      where: { userId: testUserId, targetTable: 'auth_sessions' }, orderBy: { id: 'asc' },
+    });
+    expect(audit.map(({ action, operation }) => [action, operation])).toEqual([
+      ['inicio_sesion', 'INSERT'],
+      ['cierre_sesion', 'DELETE'],
+      ['inicio_sesion', 'INSERT'],
+    ]);
+    expect(audit[0].targetKey).toBe(persisted!.id);
+    expect(audit[1].targetKey).toBe(persisted!.id);
+    for (const entry of audit) {
+      expect(entry.transactionId).toBeTruthy();
+      expect(JSON.stringify(entry.changes)).not.toContain('token_hash');
+    }
   }, 30000);
 });
