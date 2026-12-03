@@ -81,8 +81,10 @@ export class SalesService {
         subtotal: Number(detail.subtotal),
       })),
       payments: sale.payments.map((payment: any) => ({
-        paymentMethod: payment.paymentMethod,
-        amount: Number(payment.amount),
+      paymentMethod: payment.paymentMethod,
+      amount: Number(payment.amount),
+      cardLast4: payment.cardLast4 ?? null,
+      cardHolder: payment.cardHolder ?? null,
       })),
     };
   }
@@ -130,6 +132,38 @@ export class SalesService {
       dto.pago.efectivoRecibido,
       'El efectivo recibido',
     );
+    
+    // Pago con tarjeta: se guardan solo los últimos 4 dígitos y el titular.
+    let cardLast4: string | null = null;
+    let cardHolder: string | null = null;
+
+    if (tarjeta > 0) {
+      const ultimos4 =
+        typeof dto.pago.tarjetaUltimos4 === 'string'
+          ? dto.pago.tarjetaUltimos4.trim()
+          : '';
+      const titular =
+        typeof dto.pago.tarjetaTitular === 'string'
+          ? dto.pago.tarjetaTitular.trim().replace(/\s+/g, ' ')
+          : '';
+
+      if (!/^\d{4}$/.test(ultimos4)) {
+        throw new BadRequestException({
+          success: false,
+          message: 'Ingrese los últimos 4 dígitos de la tarjeta.',
+        });
+      }
+
+      if (titular.length < 3 || titular.length > 80) {
+        throw new BadRequestException({
+          success: false,
+          message: 'Ingrese el nombre del titular de la tarjeta.',
+        });
+      }
+
+      cardLast4 = ultimos4;
+      cardHolder = titular;
+    }
 
 
     if (dto.lineas.some((linea) => !linea || typeof linea !== 'object')) {
@@ -428,6 +462,8 @@ export class SalesService {
         const payments: {
           paymentMethod: 'efectivo' | 'tarjeta' | 'fiado';
           amount: number;
+          cardLast4?: string | null;
+          cardHolder?: string | null;
         }[] = [];
 
         if (efectivoAplicado > 0) {
@@ -441,6 +477,8 @@ export class SalesService {
           payments.push({
             paymentMethod: 'tarjeta',
             amount: tarjeta,
+            cardLast4,
+            cardHolder,
           });
         }
 

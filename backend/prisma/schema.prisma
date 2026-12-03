@@ -243,6 +243,10 @@ model Payment {
   saleId        Int           @map("sale_id")
   paymentMethod PaymentMethod @map("payment_method")
   amount        Decimal       @db.Decimal(10, 2)
+  // Solo para pagos con tarjeta: últimos 4 dígitos y titular.
+  // Nunca se guarda el número completo, la fecha de vencimiento ni el CVV.
+  cardLast4     String?       @map("card_last4") @db.VarChar(4)
+  cardHolder    String?       @map("card_holder") @db.VarChar(80)
 
   sale Sale @relation(fields: [saleId], references: [id])
 
