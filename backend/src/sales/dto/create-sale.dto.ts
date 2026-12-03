@@ -37,6 +37,22 @@ export class SalePaymentDto {
     minimum: 0,
   })
   efectivoRecibido!: number;
+  
+  @ApiProperty({
+    example: '1234',
+    required: false,
+    description:
+      'Últimos 4 dígitos de la tarjeta. Obligatorio cuando se paga con tarjeta.',
+  })
+  tarjetaUltimos4?: string;
+
+  @ApiProperty({
+    example: 'Juan Pérez',
+    required: false,
+    description:
+      'Nombre del titular de la tarjeta. Obligatorio cuando se paga con tarjeta.',
+  })
+  tarjetaTitular?: string;
 }
 
 export class CreateSaleDto {
