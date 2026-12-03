@@ -4,6 +4,8 @@ import type { Prisma } from '../generated/prisma/client.js';
 import { createHash } from 'node:crypto';
 import { SESSION_TTL_MS } from '../auth/auth.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { setAuditContext } from '../prisma/audit-context.js';
+import { isTransactionConflict } from '../prisma/transaction-conflict.js';
 
 @Injectable()
 export class CreditService {
@@ -91,6 +93,7 @@ export class CreditService {
       if (customer.balance.lessThan(amount)) {
         throw new ConflictException({ success: false, message: 'El abono no puede pasar del saldo actual del cliente.' });
       }
+      await setAuditContext(tx, userId, 'abono_fiado');
       const payment = await tx.creditPayment.create({ data: {
         customerId: id, cashRegisterSessionId: cash.id, userId,
         amount, paymentMethod,
@@ -118,12 +121,10 @@ export class CreditService {
           cashRegisterSessionId: true, paymentMethod: true, amount: true, createdAt: true,
         },
       });
-      await tx.auditLog.create({ data: {
-        userId, action: 'eliminacion_fiado', targetTable: 'credit_customers', targetId: id,
-        details: JSON.stringify({ version: 1, payments: payments.map((payment) => ({
-          ...payment, amount: payment.amount.toNumber(),
-        })) }),
-      } });
+      const details = JSON.stringify({ version: 1, payments: payments.map((payment) => ({
+        ...payment, amount: payment.amount.toNumber(),
+      })) });
+      await setAuditContext(tx, userId, 'eliminacion_fiado', details);
       await tx.creditCustomer.delete({ where: { id } });
     });
   }
@@ -138,7 +139,7 @@ export class CreditService {
     try {
       return await this.prisma.$transaction(operation, { isolationLevel: 'Serializable' });
     } catch (error) {
-      if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'P2034') {
+      if (isTransactionConflict(error)) {
         throw new ConflictException({ success: false, message: 'El saldo cambió durante la operación. Actualice la pantalla e intente nuevamente.' });
       }
       throw error;

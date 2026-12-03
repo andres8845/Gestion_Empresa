@@ -12,8 +12,10 @@ describe('AuthService', () => {
       user: { findUnique: vi.fn(async () => user) },
       authSession: {
         create: vi.fn(async ({ data }) => ({ id: 'session-1', ...data })),
-        findUnique: vi.fn(), update: vi.fn(), delete: vi.fn(), deleteMany: vi.fn(),
+        findUnique: vi.fn(), update: vi.fn(), deleteMany: vi.fn(),
       },
+      $transaction: vi.fn(async (write) => write(prisma)),
+      $queryRaw: vi.fn(),
     };
     service = new AuthService(prisma);
   });

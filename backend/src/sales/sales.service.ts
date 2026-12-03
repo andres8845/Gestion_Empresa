@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service.js';
+import { setAuditContext } from '../prisma/audit-context.js';
+import { isTransactionConflict } from '../prisma/transaction-conflict.js';
 import { AuthService } from '../auth/auth.service.js';
 import { CreateSaleDto } from './dto/create-sale.dto.js';
 
@@ -186,6 +188,7 @@ export class SalesService {
 
     try {
       const result = await this.prisma.$transaction(async (tx) => {
+        await setAuditContext(tx, user.id, 'registro_venta');
         // 1. Verificar caja abierta.
         const openSession = await tx.cashRegisterSession.findFirst({
           where: { status: 'abierta' },
@@ -617,7 +620,7 @@ export class SalesService {
         throw error;
       }
 
-      if (esErrorPrisma(error, 'P2034')) {
+      if (isTransactionConflict(error)) {
         throw new ConflictException({
           success: false,
           message: 'Conflicto de concurrencia. Intente registrar la venta nuevamente.',
@@ -646,6 +649,7 @@ export class SalesService {
     }
     try {
       await this.prisma.$transaction(async (tx) => {
+        await setAuditContext(tx, user.id, 'anulacion_venta', voidReason);
         await tx.$queryRaw`SELECT id FROM sales WHERE id = ${id} FOR UPDATE`;
         const sale = await tx.sale.findUnique({ where: { id }, include: {
           creditCharges: { orderBy: { customerId: 'asc' } },
@@ -685,12 +689,9 @@ export class SalesService {
         }
         await tx.creditCharge.deleteMany({ where: { saleId: id } });
         await tx.sale.update({ where: { id }, data: { status: 'anulada', voidReason } });
-        await tx.auditLog.create({ data: {
-          userId: user.id, action: 'anulacion_venta', targetTable: 'sales', targetId: id, details: voidReason,
-        } });
       }, { isolationLevel: 'Serializable' });
     } catch (error) {
-      if (esErrorPrisma(error, 'P2034')) {
+      if (isTransactionConflict(error)) {
         throw new ConflictException({ success: false, message: 'Otra operación modificó la venta o el saldo. Actualice y vuelva a intentar.' });
       }
       throw error;

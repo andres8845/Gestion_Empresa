@@ -1,6 +1,8 @@
 import { Injectable, UnauthorizedException, BadRequestException, HttpException, HttpStatus } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import { compare } from 'bcryptjs';
+import type { Prisma } from '../generated/prisma/client.js';
+import { setAuditContext } from '../prisma/audit-context.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 
 export const SESSION_TTL_MS = 30 * 60 * 1000;
@@ -35,12 +37,12 @@ export class AuthService {
     this.attempts.delete(key);
     const token = randomBytes(32).toString('base64url');
     const expiresAt = new Date(now + SESSION_TTL_MS);
-    await this.prisma.authSession.create({ data: {
+    await this.auditSessionChange(user.id, 'inicio_sesion', (sessions) => sessions.create({ data: {
       userId: user.id,
       tokenHash: this.hashToken(token),
       expiresAt,
       lastActivity: new Date(now),
-    } });
+    } }));
     return { token, user: { id: user.id, username: user.username } };
   }
 
@@ -51,8 +53,11 @@ export class AuthService {
       where: { tokenHash: this.hashToken(token) },
       include: { user: { select: { id: true, username: true, isActive: true } } },
     });
+    // La renovación y la limpieza de sesiones son operaciones internas.
     if (!session || session.expiresAt <= now || session.lastActivity.getTime() + SESSION_TTL_MS <= now.getTime() || !session.user.isActive) {
-      if (session) await this.prisma.authSession.delete({ where: { id: session.id } });
+      if (session) {
+        await this.prisma.authSession.deleteMany({ where: { id: session.id } });
+      }
       throw new UnauthorizedException({ success: false, message: 'Sesión inválida o expirada' });
     }
     const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
@@ -61,7 +66,22 @@ export class AuthService {
   }
 
   async logout(token?: string) {
-    if (token) await this.prisma.authSession.deleteMany({ where: { tokenHash: this.hashToken(token) } });
+    if (token) {
+      await this.auditSessionChange(null, 'cierre_sesion', (sessions) =>
+        sessions.deleteMany({ where: { tokenHash: this.hashToken(token) } }),
+      );
+    }
+  }
+
+  private async auditSessionChange(
+    userId: number | null,
+    action: 'inicio_sesion' | 'cierre_sesion',
+    write: (sessions: Prisma.TransactionClient['authSession']) => Promise<unknown>,
+  ) {
+    await this.prisma.$transaction(async (tx) => {
+      await setAuditContext(tx, userId, action);
+      await write(tx.authSession);
+    });
   }
 
   private hashToken(token: string) { return createHash('sha256').update(token).digest('hex'); }

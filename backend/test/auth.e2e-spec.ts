@@ -22,9 +22,13 @@ describe('Authentication and authorized users (HTTP)', () => {
       create: vi.fn(({ data }: any) => { const row = { id: crypto.randomUUID(), user: users.find((user) => user.id === data.userId), ...data }; sessions.set(data.tokenHash, row); return row; }),
       findUnique: vi.fn(({ where }: any) => sessions.get(where.tokenHash) ?? null),
       update: vi.fn(({ where, data }: any) => { const row = [...sessions.values()].find((item) => item.id === where.id); Object.assign(row, data); return row; }),
-      delete: vi.fn(({ where }: any) => { const item = [...sessions.entries()].find(([, row]) => row.id === where.id); if (item) sessions.delete(item[0]); }),
-      deleteMany: vi.fn(({ where }: any) => { sessions.delete(where.tokenHash); }),
+      deleteMany: vi.fn(({ where }: any) => {
+        const item = [...sessions.entries()].find(([hash, row]) => hash === where.tokenHash || row.id === where.id);
+        if (item) sessions.delete(item[0]);
+      }),
     },
+    $transaction: vi.fn(async (write) => write(db)),
+    $queryRaw: vi.fn(),
   };
 
   beforeAll(async () => {

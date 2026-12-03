@@ -10,6 +10,7 @@ import {
 import { createHash } from 'node:crypto';
 import { SESSION_TTL_MS } from '../auth/auth.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { setAuditContext } from '../prisma/audit-context.js';
 
 import type { ProductResponseDto } from './dto/product-response.dto.js';
 import type { CreateProductDto } from './dto/create-product.dto.js';
@@ -86,6 +87,7 @@ export class ProductsService {
           }
         }
 
+        await setAuditContext(tx, user.id, 'creacion_producto');
         const created = await tx.product.create({
           data: {
             code,
@@ -171,7 +173,7 @@ export class ProductsService {
     id: number,
     dto: UpdateProductDto,
   ): Promise<ProductResponseDto> {
-    await this.requireSession(token);
+    const user = await this.requireSession(token);
 
     if (Object.keys(dto).length === 0) {
       throw new BadRequestException({
@@ -223,6 +225,7 @@ export class ProductsService {
           }
         }
 
+        await setAuditContext(tx, user.id, 'edicion_producto');
         return tx.product.update({
           where: { id },
           data: {

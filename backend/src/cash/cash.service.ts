@@ -5,6 +5,7 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { setAuditContext } from '../prisma/audit-context.js';
 import { AuthService } from '../auth/auth.service.js';
 
 @Injectable()
@@ -48,6 +49,7 @@ export class CashService {
             });
           }
 
+          await setAuditContext(tx, user.id, 'apertura_caja');
           return tx.cashRegisterSession.create({
             data: {
               userId: user.id,
