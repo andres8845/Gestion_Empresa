@@ -1,18 +1,17 @@
 
-import { BadRequestException, ConflictException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
-import { createHash } from 'node:crypto';
-import { SESSION_TTL_MS } from '../auth/auth.service.js';
+import { AuthService } from '../auth/auth.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { setAuditContext } from '../prisma/audit-context.js';
 import { isTransactionConflict } from '../prisma/transaction-conflict.js';
 
 @Injectable()
 export class CreditService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly auth: AuthService) {}
 
   async findAll(token?: string) {
-    await this.requireSession(token);
+    await this.auth.validateSession(token);
 
     const customers = await this.prisma.creditCustomer.findMany({
       orderBy: { aliasName: 'asc' },
@@ -33,7 +32,7 @@ export class CreditService {
   }
 
   async payments(token?: string) {
-    await this.requireSession(token);
+    await this.auth.validateSession(token);
     const payments = await this.prisma.creditPayment.findMany({
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
@@ -41,7 +40,7 @@ export class CreditService {
   }
 
   async cashPayments(token?: string) {
-    await this.requireSession(token);
+    await this.auth.validateSession(token);
     // Una sola instantánea evita contar dos veces un cliente borrado durante la lectura.
     return this.prisma.$transaction(async (tx) => {
       const payments = await tx.creditPayment.findMany({ select: {
@@ -70,7 +69,7 @@ export class CreditService {
   }
 
   async pay(token: string | undefined, id: number, amount: unknown, paymentMethod: unknown) {
-    const userId = await this.requireSession(token);
+    const { id: userId } = await this.auth.validateSession(token);
     this.validateId(id);
     if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 ||
       amount > 99999999.99 || Math.abs(amount * 100 - Math.round(amount * 100)) > 0.000001) {
@@ -106,7 +105,7 @@ export class CreditService {
   }
 
   async remove(token: string | undefined, id: number) {
-    const userId = await this.requireSession(token);
+    const { id: userId } = await this.auth.validateSession(token);
     this.validateId(id);
     await this.mutate(async (tx) => {
       await tx.$queryRaw`SELECT id FROM credit_customers WHERE id = ${id} FOR UPDATE`;
@@ -144,40 +143,5 @@ export class CreditService {
       }
       throw error;
     }
-  }
-
-  private async requireSession(token?: string): Promise<number> {
-    const session =
-      token && token.length <= 200
-        ? await this.prisma.authSession.findUnique({
-            where: {
-              tokenHash: createHash('sha256')
-                .update(token)
-                .digest('hex'),
-            },
-            select: {
-              expiresAt: true,
-              lastActivity: true,
-              user: {
-                select: { id: true, isActive: true },
-              },
-            },
-          })
-        : null;
-
-    const now = Date.now();
-
-    if (
-      !session ||
-      session.expiresAt.getTime() <= now ||
-      session.lastActivity.getTime() + SESSION_TTL_MS <= now ||
-      !session.user.isActive
-    ) {
-      throw new UnauthorizedException({
-        success: false,
-        message: 'Sesión inválida o expirada',
-      });
-    }
-    return session.user.id;
   }
 }

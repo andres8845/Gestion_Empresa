@@ -1,14 +1,12 @@
 
 import {
   Injectable,
-  UnauthorizedException,
   BadRequestException,
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
 
-import { createHash } from 'node:crypto';
-import { SESSION_TTL_MS } from '../auth/auth.service.js';
+import { AuthService } from '../auth/auth.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { setAuditContext } from '../prisma/audit-context.js';
 
@@ -18,7 +16,7 @@ import type { UpdateProductDto } from './dto/update-product.dto.js';
 
 @Injectable()
 export class ProductsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly auth: AuthService) {}
 
   // ==================== CREATE ====================
 
@@ -26,7 +24,7 @@ export class ProductsService {
     token: string | undefined,
     dto: CreateProductDto,
   ): Promise<ProductResponseDto> {
-    const user = await this.requireSession(token);
+    const user = await this.auth.validateSession(token);
 
     const code = dto.code.trim();
     const name = dto.name.trim();
@@ -173,7 +171,7 @@ export class ProductsService {
     id: number,
     dto: UpdateProductDto,
   ): Promise<ProductResponseDto> {
-    const user = await this.requireSession(token);
+    const user = await this.auth.validateSession(token);
 
     if (Object.keys(dto).length === 0) {
       throw new BadRequestException({
@@ -312,7 +310,7 @@ export class ProductsService {
     token: string | undefined,
     onlyActive: boolean,
   ): Promise<ProductResponseDto[]> {
-    await this.requireSession(token);
+    await this.auth.validateSession(token);
 
     const products = await this.prisma.product.findMany({
       where: onlyActive ? { isActive: true } : {},
@@ -344,48 +342,5 @@ export class ProductsService {
       isvRate: product.isvRate.toNumber(),
       unitsPerPackage: product.unitsPerPackage.toNumber(),
     }));
-  }
-
-  // ==================== SESSION ====================
-
-  private async requireSession(
-    token?: string,
-  ): Promise<{ id: number }> {
-    const session =
-      token && token.length <= 200
-        ? await this.prisma.authSession.findUnique({
-            where: {
-              tokenHash: createHash('sha256')
-                .update(token)
-                .digest('hex'),
-            },
-            select: {
-              expiresAt: true,
-              lastActivity: true,
-              user: {
-                select: {
-                  id: true,
-                  isActive: true,
-                },
-              },
-            },
-          })
-        : null;
-
-    const now = Date.now();
-
-    if (
-      !session ||
-      session.expiresAt.getTime() <= now ||
-      session.lastActivity.getTime() + SESSION_TTL_MS <= now ||
-      !session.user.isActive
-    ) {
-      throw new UnauthorizedException({
-        success: false,
-        message: 'Sesión inválida o expirada',
-      });
-    }
-
-    return { id: session.user.id };
   }
 }
