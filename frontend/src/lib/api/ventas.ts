@@ -17,6 +17,8 @@ export type DetalleVenta = {
 export type PagoVenta = {
   paymentMethod: "efectivo" | "tarjeta" | "fiado";
   amount: number;
+  cardLast4?: string | null; // solo en pagos con tarjeta
+  cardHolder?: string | null;
 };
 
 export type Venta = {

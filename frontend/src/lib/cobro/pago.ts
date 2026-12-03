@@ -6,6 +6,10 @@ export type DatosPago = {
   tarjeta: number;
   fiado: number;
   efectivoRecibido: number;
+  // Solo cuando una parte se paga con tarjeta. Nunca el número completo.
+  tarjetaUltimos4?: string;
+  tarjetaTitular?: string;
+
 };
 
 export type ResultadoPago =
@@ -57,4 +61,17 @@ export function parsearMonto(texto: string): number | null {
   if (limpio === "") return 0;
   if (!/^\d+(\.\d{1,2})?$/.test(limpio)) return null;
   return Number(limpio);
+}
+
+// Datos mínimos de la tarjeta: los últimos 4 dígitos y el nombre del titular.
+// Devuelve el error a mostrar, o null si están bien.
+export function validarTarjeta(ultimos4: string, titular: string): string | null {
+  if (!/^\d{4}$/.test(ultimos4.trim())) {
+    return "Escriba los últimos 4 dígitos de la tarjeta.";
+  }
+  const nombre = titular.trim().replace(/\s+/g, " ");
+  if (nombre.length < 3 || nombre.length > 80) {
+    return "Escriba el nombre del titular de la tarjeta.";
+  }
+  return null;
 }

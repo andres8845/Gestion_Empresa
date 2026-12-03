@@ -280,9 +280,18 @@ export function HistorialVentas({ ventas, limite }: Props) {
                           {v.cashReceived > 0 && (
                             <p className="mt-2 text-texto-suave">
                               Recibió {formatearLempiras(v.cashReceived)} en efectivo, cambio{" "}
-                              {formatearLempiras(v.changeGiven)}.
+                                                            {formatearLempiras(v.changeGiven)}.
                             </p>
                           )}
+                          {v.payments
+                            .filter((p) => p.paymentMethod === "tarjeta" && p.cardLast4)
+                            .map((p) => (
+                              <p key="tarjeta" className="mt-2 text-texto-suave">
+                                Tarjeta ****{p.cardLast4}
+                                {p.cardHolder && ` · Titular: ${p.cardHolder}`} ·{" "}
+                                {formatearLempiras(p.amount)}
+                              </p>
+                            ))}
                         </td>
                       </tr>
                     )}
