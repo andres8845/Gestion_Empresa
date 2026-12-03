@@ -2,11 +2,9 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
-  UnauthorizedException,
 } from '@nestjs/common';
-import { createHash } from 'node:crypto';
 import { MovementType } from '../generated/prisma/enums.js';
-import { SESSION_TTL_MS } from '../auth/auth.service.js';
+import { AuthService } from '../auth/auth.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { setAuditContext } from '../prisma/audit-context.js';
 import { CreateStockEntryDto } from './dto/create-stock-entry.dto.js';
@@ -36,7 +34,7 @@ type StockMovementWithRelations = {
 
 @Injectable()
 export class StockMovementsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService, private readonly auth: AuthService) {}
 
   // =====================================================
   // 1. REGISTRAR ENTRADA DE MERCADERÍA
@@ -46,7 +44,7 @@ export class StockMovementsService {
     token: string | undefined,
     dto: CreateStockEntryDto,
   ): Promise<StockMovementResponseDto> {
-    const userId = await this.requireSession(token);
+    const { id: userId } = await this.auth.validateSession(token);
 
     return this.prisma.$transaction(async (tx) => {
       const product = await tx.product.findUnique({
@@ -138,7 +136,7 @@ export class StockMovementsService {
     token: string | undefined,
     dto: CreateStockAdjustmentDto,
   ): Promise<StockMovementResponseDto> {
-    const userId = await this.requireSession(token);
+    const { id: userId } = await this.auth.validateSession(token);
 
     return this.prisma.$transaction(async (tx) => {
       // Bloquear la fila mientras se realiza el ajuste.
@@ -251,7 +249,7 @@ export class StockMovementsService {
       offset: number;
     };
   }> {
-    await this.requireSession(token);
+    await this.auth.validateSession(token);
 
     const limit = query.limit ?? 50;
     const offset = query.offset ?? 0;
@@ -324,49 +322,7 @@ export class StockMovementsService {
   }
 
   // =====================================================
-  // 4. VALIDAR SESIÓN DEL USUARIO
-  // =====================================================
-
-  private async requireSession(token?: string): Promise<number> {
-    const session = token && token.length <= 200
-      ? await this.prisma.authSession.findUnique({
-          where: {
-            tokenHash: createHash('sha256')
-              .update(token)
-              .digest('hex'),
-          },
-          select: {
-            userId: true,
-            expiresAt: true,
-            lastActivity: true,
-            user: {
-              select: {
-                isActive: true,
-              },
-            },
-          },
-        })
-      : null;
-
-    const now = Date.now();
-
-    if (
-      !session ||
-      session.expiresAt.getTime() <= now ||
-      session.lastActivity.getTime() + SESSION_TTL_MS <= now ||
-      !session.user.isActive
-    ) {
-      throw new UnauthorizedException({
-        success: false,
-        message: 'Sesión inválida o expirada',
-      });
-    }
-
-    return session.userId;
-  }
-
-  // =====================================================
-  // 5. CONVERTIR RESPUESTA DE PRISMA A DTO
+  // 4. CONVERTIR RESPUESTA DE PRISMA A DTO
   // =====================================================
 
   private toResponse(

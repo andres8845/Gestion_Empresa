@@ -12,19 +12,30 @@ describe('Authentication and authorized users (HTTP)', () => {
     { id: 1, username: 'active.user', passwordHash: '', isActive: true },
     { id: 2, username: 'inactive.user', passwordHash: '', isActive: false },
   ];
-  const sessions = new Map<string, any>();
+  const sessions = new Map<number, any>();
   const db = {
     user: {
       findUnique: vi.fn(({ where }: any) => users.find((user) => user.username === where.username) ?? null),
       findMany: vi.fn(({ where }: any) => users.filter((user) => user.isActive === where.isActive).map(({ id, username, isActive }) => ({ id, username, isActive }))),
     },
     authSession: {
-      create: vi.fn(({ data }: any) => { const row = { id: crypto.randomUUID(), user: users.find((user) => user.id === data.userId), ...data }; sessions.set(data.tokenHash, row); return row; }),
-      findUnique: vi.fn(({ where }: any) => sessions.get(where.tokenHash) ?? null),
-      update: vi.fn(({ where, data }: any) => { const row = [...sessions.values()].find((item) => item.id === where.id); Object.assign(row, data); return row; }),
-      deleteMany: vi.fn(({ where }: any) => {
-        const item = [...sessions.entries()].find(([hash, row]) => hash === where.tokenHash || row.id === where.id);
-        if (item) sessions.delete(item[0]);
+      upsert: vi.fn(({ where, create, update }: any) => {
+        const existing = sessions.get(where.userId);
+        const { id, username, isActive } = users.find((user) => user.id === where.userId)!;
+        const row = existing
+          ? { ...existing, ...update, previousToken: update.previousToken ?? existing.previousToken }
+          : { id: crypto.randomUUID(), user: { id, username, isActive }, ...create };
+        sessions.set(where.userId, row);
+        return row;
+      }),
+      findUnique: vi.fn(({ where }: any) => sessions.get(where.userId) ?? null),
+      findFirst: vi.fn(({ where }: any) => {
+        const [{ tokenHash }] = where.OR;
+        return [...sessions.values()].find((row) => row.tokenHash === tokenHash || row.previousToken?.tokenHash === tokenHash) ?? null;
+      }),
+      update: vi.fn(({ where, data }: any) => {
+        const row = [...sessions.values()].find((item) => item.id === where.id);
+        return Object.assign(row, data);
       }),
     },
     $transaction: vi.fn(async (write) => write(db)),
