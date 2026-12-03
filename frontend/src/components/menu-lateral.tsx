@@ -6,7 +6,6 @@ import {
   NotebookPen,
   Package,
   Receipt,
-  Settings,
   ShoppingCart,
   Sparkles,
   Vault,
@@ -26,9 +25,8 @@ const opciones: Opcion[] = [
   { href: "/inventario", texto: "Inventario", icono: Package, lista: true },
   { href: "/fiado", texto: "Fiado", icono: NotebookPen, lista: true },
   { href: "/ventas", texto: "Ventas", icono: Receipt, lista: true },
-  { href: "/sugerencias", texto: "Sugerencias", icono: Sparkles, lista: false },
+  { href: "/sugerencias", texto: "Sugerencias", icono: Sparkles, lista: true },
   { href: "/caja/cerrar", texto: "Cerrar caja", icono: Vault, lista: true },
-  { href: "/ajustes", texto: "Ajustes", icono: Settings, lista: false },
 ];
 
 // Lee la página actual para marcar la opción activa.

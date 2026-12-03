@@ -2,8 +2,16 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import Link from "next/link";
 import { CircleCheck } from "lucide-react";
-import { obtenerResumenCaja, obtenerUltimoCierre, type CierreCaja } from "@/lib/api/cierre";
-import { formatearFechaHora, formatearHora, formatearLempiras } from "@/lib/formato";
+import {
+  obtenerResumenCaja,
+  obtenerUltimoCierre,
+  type CierreCaja,
+} from "@/lib/api/cierre";
+import {
+  formatearFechaHora,
+  formatearHora,
+  formatearLempiras,
+} from "@/lib/formato";
 import { CerrarCajaForm } from "./cerrar-caja-form";
 
 export const metadata: Metadata = {
@@ -41,19 +49,29 @@ async function Contenido() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-texto-suave">
-        Caja abierta desde las {formatearHora(caja.opened_at)} · {resumen.ventas}{" "}
-        {resumen.ventas === 1 ? "venta" : "ventas"}
+        Caja abierta desde las {formatearHora(caja.opened_at)} ·{" "}
+        {resumen.ventas} {resumen.ventas === 1 ? "venta" : "ventas"}
       </p>
 
       <div className="rounded-2xl border border-borde bg-white p-6">
         <p className="mb-3 font-semibold">Efectivo que debería haber</p>
         <dl className="flex flex-col gap-2">
           <Fila etiqueta="Fondo inicial" valor={caja.initial_amount} />
-          <Fila etiqueta="Ventas en efectivo" valor={resumen.ventasEfectivo} signo="+" />
-          <Fila etiqueta="Abonos de fiado en efectivo" valor={resumen.abonosEfectivo} signo="+" />
+          <Fila
+            etiqueta="Ventas en efectivo"
+            valor={resumen.ventasEfectivo}
+            signo="+"
+          />
+          <Fila
+            etiqueta="Abonos de fiado en efectivo"
+            valor={resumen.abonosEfectivo}
+            signo="+"
+          />
           <div className="mt-1 flex justify-between border-t border-borde pt-3 text-lg font-bold">
             <dt>Esperado en gaveta</dt>
-            <dd className="tabular-nums">{formatearLempiras(resumen.esperado)}</dd>
+            <dd className="tabular-nums">
+              {formatearLempiras(resumen.esperado)}
+            </dd>
           </div>
         </dl>
 
@@ -68,7 +86,7 @@ async function Contenido() {
       </div>
 
       <div className="rounded-2xl border border-borde bg-white p-6">
-        <CerrarCajaForm esperado={resumen.esperado} />
+        <CerrarCajaForm key={caja.id} esperado={resumen.esperado} sessionId={caja.id} />
       </div>
     </div>
   );
@@ -80,21 +98,50 @@ function CajaCerrada({ cierre }: { cierre: CierreCaja | null }) {
       {cierre ? (
         <div className="rounded-2xl border border-borde bg-white p-6">
           <p className="mb-4 flex items-center gap-2 font-semibold text-marca">
-            <CircleCheck size={22} /> Caja cerrada a las {formatearHora(cierre.closedAt)}
+            <CircleCheck size={22} /> Caja cerrada a las{" "}
+            {formatearHora(cierre.closedAt)}
           </p>
           <dl className="flex flex-col gap-2">
-            <FilaTexto etiqueta="Abierta" valor={formatearFechaHora(cierre.openedAt)} />
+            <FilaTexto
+              etiqueta="Abierta"
+              valor={formatearFechaHora(cierre.openedAt)}
+            />
             <Fila etiqueta="Fondo inicial" valor={cierre.initialAmount} />
-            <Fila etiqueta="Esperado en gaveta" valor={cierre.expectedAmount} />
-            <Fila etiqueta="Contado" valor={cierre.actualAmount} />
-            <div
-              className={`mt-1 flex justify-between border-t border-borde pt-3 text-lg font-bold ${
-                cierre.difference === 0 ? "text-marca" : cierre.difference > 0 ? "text-aviso" : "text-peligro"
-              }`}
-            >
-              <dt>{cierre.difference === 0 ? "Cuadró exacto" : cierre.difference > 0 ? "Sobró" : "Faltó"}</dt>
-              <dd className="tabular-nums">{formatearLempiras(Math.abs(cierre.difference))}</dd>
-            </div>
+            {cierre.expectedAmount !== null &&
+            cierre.actualAmount !== null &&
+            cierre.difference !== null ? (
+              <>
+                <Fila
+                  etiqueta="Esperado en gaveta"
+                  valor={cierre.expectedAmount}
+                />
+                <Fila etiqueta="Contado" valor={cierre.actualAmount} />
+                <div
+                  className={`mt-1 flex justify-between border-t border-borde pt-3 text-lg font-bold ${
+                    cierre.difference === 0
+                      ? "text-marca"
+                      : cierre.difference > 0
+                        ? "text-aviso"
+                        : "text-peligro"
+                  }`}
+                >
+                  <dt>
+                    {cierre.difference === 0
+                      ? "Cuadró exacto"
+                      : cierre.difference > 0
+                        ? "Sobró"
+                        : "Faltó"}
+                  </dt>
+                  <dd className="tabular-nums">
+                    {formatearLempiras(Math.abs(cierre.difference))}
+                  </dd>
+                </div>
+              </>
+            ) : (
+              <p className="text-sm text-texto-suave">
+                Este cierre anterior no tiene importes de cuadre registrados.
+              </p>
+            )}
           </dl>
         </div>
       ) : (
@@ -113,7 +160,15 @@ function CajaCerrada({ cierre }: { cierre: CierreCaja | null }) {
   );
 }
 
-function Fila({ etiqueta, valor, signo }: { etiqueta: string; valor: number; signo?: string }) {
+function Fila({
+  etiqueta,
+  valor,
+  signo,
+}: {
+  etiqueta: string;
+  valor: number;
+  signo?: string;
+}) {
   return (
     <div className="flex justify-between">
       <dt className="text-texto-suave">{etiqueta}</dt>

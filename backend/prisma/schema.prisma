@@ -68,6 +68,7 @@ enum AuditAction {
   edicion_producto
   entrada_mercaderia
   apertura_caja
+  cierre_caja
   registro_venta
   abono_fiado
   inicio_sesion
@@ -330,4 +331,20 @@ model ReplenishmentSuggestion {
 
   @@unique([runDate, productId])
   @@map("replenishment_suggestions")
+}
+
+// Cache persistente y registro de intentos facturables. Los fallos también
+// consumen el límite diario para evitar reintentos costosos.
+model SuggestionAnalysis {
+  id          Int      @id @default(autoincrement())
+  fingerprint String
+  userId      Int      @map("user_id")
+  model       String
+  status      String   @default("pending")
+  payload     Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamp(6)
+
+  @@index([fingerprint, status, createdAt])
+  @@index([createdAt])
+  @@map("suggestion_analyses")
 }

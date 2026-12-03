@@ -5,6 +5,7 @@ import { AuthService } from '../auth/auth.service.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { setAuditContext } from '../prisma/audit-context.js';
 import { isTransactionConflict } from '../prisma/transaction-conflict.js';
+import { readCashPayments } from './cash-payments.js';
 
 @Injectable()
 export class CreditService {
@@ -43,28 +44,8 @@ export class CreditService {
     await this.auth.validateSession(token);
     // Una sola instantánea evita contar dos veces un cliente borrado durante la lectura.
     return this.prisma.$transaction(async (tx) => {
-      const payments = await tx.creditPayment.findMany({ select: {
-        cashRegisterSessionId: true, paymentMethod: true, amount: true, createdAt: true,
-      } });
-      const result = payments.map((payment) => ({ ...payment, amount: payment.amount.toNumber() }));
-      const deletions = await tx.auditLog.findMany({
-        where: { action: 'eliminacion_fiado', targetTable: 'credit_customers' }, select: { details: true },
-      });
-      for (const deletion of deletions) {
-        if (!deletion.details) continue;
-        let archived;
-        try {
-          archived = JSON.parse(deletion.details);
-        } catch {
-          // Los registros anteriores pueden contener únicamente una descripción.
-          continue;
-        }
-        if (!archived || archived.version !== 1 || !Array.isArray(archived.payments)) continue;
-        for (const payment of archived.payments) {
-          result.push({ ...payment, createdAt: new Date(payment.createdAt) });
-        }
-      }
-      return result;
+      const payments = await readCashPayments(tx);
+      return payments.map((payment) => ({ ...payment, amount: payment.amount.toNumber() }));
     }, { isolationLevel: 'RepeatableRead' });
   }
 
@@ -83,7 +64,9 @@ export class CreditService {
         where: { status: 'abierta' }, orderBy: [{ openedAt: 'desc' }, { id: 'desc' }],
       });
       if (!cash) throw new ConflictException({ success: false, message: 'Abra la caja antes de registrar un abono.' });
-      await tx.$queryRaw`SELECT id FROM cash_register_sessions WHERE id = ${cash.id} FOR UPDATE`;
+      // La nueva versión de la fila evita que un cierre concurrente utilice
+      // una instantánea anterior a este abono.
+      await tx.$queryRaw`UPDATE cash_register_sessions SET status = status WHERE id = ${cash.id} RETURNING id`;
       const currentCash = await tx.cashRegisterSession.findUnique({ where: { id: cash.id } });
       if (currentCash?.status !== 'abierta') throw new ConflictException({ success: false, message: 'La caja ya no está abierta.' });
       await tx.$queryRaw`SELECT id FROM credit_customers WHERE id = ${id} FOR UPDATE`;

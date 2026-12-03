@@ -1,12 +1,11 @@
 import "server-only";
 import { redirect } from "next/navigation";
-import { cajaMock, type SesionCaja } from "@/lib/mock/caja";
-import { requerirUsuario } from "@/lib/api/usuarios";
+import type { SesionCaja } from "@/lib/caja";
 import { obtenerTokenSesion, SESSION_COOKIE } from "@/lib/session";
 
 export type { SesionCaja };
 
-type ApiCashSession = {
+export type ApiCashSession = {
   id: number;
   userId: number;
   openedAt: string;
@@ -18,7 +17,7 @@ type ApiCashSession = {
   status: "abierta" | "cerrada";
 };
 
-function adaptarSesion(session: ApiCashSession): SesionCaja {
+export function adaptarSesion(session: ApiCashSession): SesionCaja {
   return {
     id: session.id,
     user_id: session.userId,
@@ -70,7 +69,7 @@ async function obtenerCajaAbiertaApi(): Promise<SesionCaja | null> {
     throw new Error(await obtenerMensajeError(response));
   }
 
-  const result = await response.json() as {
+  const result = (await response.json()) as {
     success: boolean;
     data: ApiCashSession | null;
   };
@@ -82,9 +81,7 @@ async function obtenerCajaAbiertaApi(): Promise<SesionCaja | null> {
   return result.data ? adaptarSesion(result.data) : null;
 }
 
-async function abrirCajaApi(
-  montoInicial: number,
-): Promise<SesionCaja> {
+async function abrirCajaApi(montoInicial: number): Promise<SesionCaja> {
   const token = await obtenerTokenSesion();
 
   if (!token) redirect("/login");
@@ -115,7 +112,7 @@ async function abrirCajaApi(
     throw new Error(await obtenerMensajeError(response));
   }
 
-  const result = await response.json() as {
+  const result = (await response.json()) as {
     success: boolean;
     data: ApiCashSession;
   };
@@ -127,42 +124,10 @@ async function abrirCajaApi(
   return adaptarSesion(result.data);
 }
 
-// ---------- Cierre simulado ----------
-// TODO: quitar cuando exista POST /caja/cerrar.
-// Mientras tanto, una caja "cerrada" en el mock se trata como cerrada aquí,
-// aunque en la base de datos siga abierta. Al abrir otra vez, se reutiliza
-// esa misma sesión con un fondo y una hora de apertura nuevos.
-
 export async function obtenerCajaAbierta(): Promise<SesionCaja | null> {
-  const real = await obtenerCajaAbiertaApi();
-  if (!real) return null;
-
-  const tramo = cajaMock.tramos.get(real.id);
-  if (!tramo) return real;
-  if (tramo.estado === "cerrada") return null;
-
-  return {
-    ...real,
-    user_id: tramo.userId,
-    opened_at: tramo.openedAt,
-    initial_amount: tramo.initialAmount,
-  };
+  return obtenerCajaAbiertaApi();
 }
 
 export async function abrirCaja(montoInicial: number): Promise<SesionCaja> {
-  const real = await obtenerCajaAbiertaApi();
-  const tramo = real ? cajaMock.tramos.get(real.id) : undefined;
-
-  if (real && tramo?.estado === "cerrada") {
-    const usuario = await requerirUsuario();
-    cajaMock.tramos.set(real.id, {
-      estado: "reabierta",
-      openedAt: new Date(),
-      initialAmount: montoInicial,
-      userId: usuario.id,
-    });
-    return (await obtenerCajaAbierta())!;
-  }
-
   return abrirCajaApi(montoInicial);
 }

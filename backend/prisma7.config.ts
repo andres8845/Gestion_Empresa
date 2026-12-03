@@ -15,7 +15,7 @@ const url = new URL(databaseUrl);
 
 if (process.platform === 'win32' && url.hostname === 'postgres') {
   url.hostname = 'localhost';
-  url.port = '5433';
+  url.port = process.env.POSTGRES_PORT || '5433';
 }
 
 export default defineConfig({

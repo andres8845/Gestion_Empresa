@@ -9,11 +9,12 @@ import { cerrarCajaAction } from "./actions";
 
 type Props = {
   esperado: number;
+  sessionId: number;
 };
 
 // El usuario cuenta el efectivo de la gaveta y el sistema muestra si
 // sobra o falta comparado con lo esperado (RN-37).
-export function CerrarCajaForm({ esperado }: Props) {
+export function CerrarCajaForm({ esperado, sessionId }: Props) {
   const router = useRouter();
   const [texto, setTexto] = useState("");
   const [confirmando, setConfirmando] = useState(false);
@@ -35,7 +36,7 @@ export function CerrarCajaForm({ esperado }: Props) {
     }
     setError("");
     iniciar(async () => {
-      const r = await cerrarCajaAction(contado);
+      const r = await cerrarCajaAction(contado, sessionId);
       if (r.error) {
         setError(r.error);
         setConfirmando(false);
@@ -81,7 +82,11 @@ export function CerrarCajaForm({ esperado }: Props) {
           }`}
         >
           <span className="font-medium">
-            {diferencia === 0 ? "Cuadra exacto" : diferencia > 0 ? "Sobra" : "Falta"}
+            {diferencia === 0
+              ? "Cuadra exacto"
+              : diferencia > 0
+                ? "Sobra"
+                : "Falta"}
           </span>
           <span className="text-2xl font-bold tabular-nums">
             {formatearLempiras(Math.abs(diferencia))}
@@ -90,14 +95,18 @@ export function CerrarCajaForm({ esperado }: Props) {
       )}
 
       {error && (
-        <p role="alert" className="rounded-lg bg-peligro/10 px-4 py-3 text-sm font-medium text-peligro">
+        <p
+          role="alert"
+          className="rounded-lg bg-peligro/10 px-4 py-3 text-sm font-medium text-peligro"
+        >
           {error}
         </p>
       )}
 
       {confirmando && (
         <p className="text-sm text-texto-suave">
-          Al cerrar ya no se podrá cobrar hasta abrir una caja nueva. ¿Confirma el cierre?
+          Al cerrar ya no se podrá cobrar hasta abrir una caja nueva. ¿Confirma
+          el cierre?
         </p>
       )}
 
@@ -105,10 +114,16 @@ export function CerrarCajaForm({ esperado }: Props) {
         type="submit"
         disabled={guardando || contado === null}
         className={`h-12 rounded-lg text-lg font-semibold text-white disabled:opacity-50 ${
-          confirmando ? "bg-peligro hover:bg-peligro/90" : "bg-marca hover:bg-marca-oscuro"
+          confirmando
+            ? "bg-peligro hover:bg-peligro/90"
+            : "bg-marca hover:bg-marca-oscuro"
         }`}
       >
-        {guardando ? "Cerrando..." : confirmando ? "Sí, cerrar caja" : "Cerrar caja"}
+        {guardando
+          ? "Cerrando..."
+          : confirmando
+            ? "Sí, cerrar caja"
+            : "Cerrar caja"}
       </button>
     </form>
   );

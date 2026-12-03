@@ -1,12 +1,10 @@
 import "server-only";
-import { obtenerCajaAbierta, type SesionCaja } from "@/lib/api/caja";
-import { listarVentas } from "@/lib/api/ventas";
-import { listarAbonosCaja } from "@/lib/api/fiado";
-import { cajaMock, type CierreCaja } from "@/lib/mock/caja";
-import { redondear } from "@/lib/cobro/carrito";
+import { redirect, unstable_rethrow } from "next/navigation";
+import { adaptarSesion, type ApiCashSession } from "@/lib/api/caja";
+import type { SesionCaja, CierreCaja } from "@/lib/caja";
+import { obtenerTokenSesion, SESSION_COOKIE } from "@/lib/session";
 
 export type { CierreCaja };
-
 export type ResumenCaja = {
   caja: SesionCaja;
   ventas: number;
@@ -17,83 +15,86 @@ export type ResumenCaja = {
   abonosTarjeta: number;
   esperado: number;
 };
+type ApiSummary = Omit<ResumenCaja, "caja"> & { caja: ApiCashSession };
+class ErrorCaja extends Error {}
 
-// RN-37: esperado = fondo inicial + ventas en efectivo + abonos en efectivo.
-// El monto "efectivo" de cada venta ya es lo que se quedó en la gaveta
-// (lo recibido menos el cambio), así que el cambio no se vuelve a restar.
-// TODO: lo ideal es que el backend lo calcule (en POST /caja/cerrar).
-// Aquí se calcula con las últimas 100 ventas de GET /ventas.
-export async function obtenerResumenCaja(): Promise<ResumenCaja | null> {
-  const caja = await obtenerCajaAbierta();
-  if (!caja) return null;
-
-  const desde = caja.opened_at.getTime();
-  const ventas = (await listarVentas(100)).filter(
-    (v) =>
-      v.cashRegisterSessionId === caja.id &&
-      v.status === "activa" &&
-      v.createdAt.getTime() >= desde,
-  );
-
-  const sumaPagos = (metodo: "efectivo" | "tarjeta" | "fiado") =>
-    redondear(
-      ventas.reduce(
-        (s, v) => s + v.payments.filter((p) => p.paymentMethod === metodo).reduce((t, p) => t + p.amount, 0),
-        0,
-      ),
+async function consultar<T>(ruta: string, body?: object): Promise<T> {
+  const token = await obtenerTokenSesion();
+  if (!token) redirect("/login");
+  let response: Response;
+  try {
+    response = await fetch(
+      `${process.env.API_URL ?? "http://localhost:3001"}/caja/${ruta}`,
+      {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          Cookie: `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        cache: "no-store",
+        signal: AbortSignal.timeout(20000),
+      },
     );
+  } catch (error) {
+    unstable_rethrow(error);
+    throw new ErrorCaja(
+      "No se pudo conectar con el servicio de caja. Intente nuevamente.",
+    );
+  }
+  if (response.status === 401) redirect("/login");
+  const result = (await response.json().catch(() => null)) as {
+    success?: boolean;
+    data?: T;
+    message?: string | string[];
+  } | null;
+  if (!response.ok || result?.success !== true || result.data === undefined) {
+    throw new ErrorCaja(
+      Array.isArray(result?.message)
+        ? result.message.join(". ")
+        : (result?.message ?? "No se pudo consultar o guardar la caja."),
+    );
+  }
+  return result.data;
+}
 
-  // Se usa la copia sin nombre, porque los abonos de un cliente borrado ya no existen.
-  const abonos = (await listarAbonosCaja()).filter(
-    (a) => a.cashRegisterSessionId === caja.id && a.createdAt.getTime() >= desde,
-  );
-  const sumaAbonos = (metodo: "efectivo" | "tarjeta") =>
-    redondear(abonos.filter((a) => a.paymentMethod === metodo).reduce((s, a) => s + a.amount, 0));
-
-  const ventasEfectivo = sumaPagos("efectivo");
-  const abonosEfectivo = sumaAbonos("efectivo");
-
+function adaptarCierre(session: ApiCashSession): CierreCaja {
+  if (session.status !== "cerrada" || !session.closedAt)
+    throw new ErrorCaja("La API no confirmó el cierre de caja.");
   return {
-    caja,
-    ventas: ventas.length,
-    ventasEfectivo,
-    ventasTarjeta: sumaPagos("tarjeta"),
-    ventasFiado: sumaPagos("fiado"),
-    abonosEfectivo,
-    abonosTarjeta: sumaAbonos("tarjeta"),
-    esperado: redondear(caja.initial_amount + ventasEfectivo + abonosEfectivo),
+    sessionId: session.id,
+    userId: session.userId,
+    openedAt: new Date(session.openedAt),
+    closedAt: new Date(session.closedAt),
+    initialAmount: session.initialAmount,
+    expectedAmount: session.expectedAmount,
+    actualAmount: session.actualAmount,
+    difference: session.difference,
   };
+}
+
+export async function obtenerResumenCaja(): Promise<ResumenCaja | null> {
+  const resumen = await consultar<ApiSummary | null>("resumen");
+  return resumen ? { ...resumen, caja: adaptarSesion(resumen.caja) } : null;
 }
 
 export async function obtenerUltimoCierre(): Promise<CierreCaja | null> {
-  return cajaMock.cierres.at(-1) ?? null;
+  const session = await consultar<ApiCashSession | null>("ultimo-cierre");
+  return session ? adaptarCierre(session) : null;
 }
 
-// TODO: POST /caja/cerrar  body: { actualAmount }
-//   El backend calcula expected_amount y difference, guarda closed_at,
-//   pone status = "cerrada" y responde con el cierre.
 export async function cerrarCaja(
   contado: number,
-  userId: number,
+  sessionId: number,
 ): Promise<{ ok: true; cierre: CierreCaja } | { ok: false; error: string }> {
-  if (!(contado >= 0) || redondear(contado) !== contado) {
-    return { ok: false, error: "Escriba el efectivo contado, con máximo dos decimales." };
+  try {
+    const session = await consultar<ApiCashSession>("cerrar", {
+      sessionId,
+      actualAmount: contado,
+    });
+    return { ok: true, cierre: adaptarCierre(session) };
+  } catch (error) {
+    if (!(error instanceof ErrorCaja)) throw error;
+    return { ok: false, error: error.message };
   }
-
-  const resumen = await obtenerResumenCaja();
-  if (!resumen) return { ok: false, error: "La caja ya está cerrada." };
-
-  const cierre: CierreCaja = {
-    sessionId: resumen.caja.id,
-    userId,
-    openedAt: resumen.caja.opened_at,
-    closedAt: new Date(),
-    initialAmount: resumen.caja.initial_amount,
-    expectedAmount: resumen.esperado,
-    actualAmount: contado,
-    difference: redondear(contado - resumen.esperado),
-  };
-  cajaMock.cierres.push(cierre);
-  cajaMock.tramos.set(resumen.caja.id, { estado: "cerrada" });
-  return { ok: true, cierre };
 }
