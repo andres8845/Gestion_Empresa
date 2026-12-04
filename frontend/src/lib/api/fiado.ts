@@ -2,15 +2,24 @@ import "server-only";
 import { redirect } from "next/navigation";
 import { obtenerTokenSesion, SESSION_COOKIE } from "@/lib/session";
 
+// Un abono también es el recibo que se le da al cliente.
+// customerId y customerAlias quedan en null si el cliente fue borrado (RN-46).
 export type AbonoFiado = {
   id: number;
-  customerId: number;
+  customerId: number | null;
+  customerAlias: string | null;
   amount: number;
   paymentMethod: "efectivo" | "tarjeta";
+  balanceBefore: number | null;
+  balanceAfter: number | null;
+  cardLast4: string | null;
+  cardHolder: string | null;
   cashRegisterSessionId: number;
   userId: number;
+  username: string;
   createdAt: Date;
 };
+type AbonoApi = Omit<AbonoFiado, "createdAt"> & { createdAt: string };
 
 export type ClienteFiado = {
   id: number;
@@ -81,14 +90,33 @@ export async function listarClientesFiado(): Promise<ClienteResumen[]> {
     .sort((a, b) => a.aliasName.localeCompare(b.aliasName, "es"));
 }
 
-export async function listarAbonos(): Promise<Record<number, AbonoFiado[]>> {
-  const abonos = await consultar<(Omit<AbonoFiado, "createdAt"> & { createdAt: string })[]>("/abonos");
+// Todos los abonos (recibos), del más reciente al más viejo.
+export async function listarRecibos(): Promise<AbonoFiado[]> {
+  const abonos = await consultar<AbonoApi[]>("/abonos");
   if (!Array.isArray(abonos)) throw new Error("Respuesta de abonos inválida.");
+  return abonos.map((abono) => ({ ...abono, createdAt: new Date(abono.createdAt) }));
+}
+
+// Abonos agrupados por cliente, para la pantalla de Fiado.
+export async function listarAbonos(): Promise<Record<number, AbonoFiado[]>> {
   const porCliente: Record<number, AbonoFiado[]> = {};
-  for (const abono of abonos) {
-    (porCliente[abono.customerId] ??= []).push({ ...abono, createdAt: new Date(abono.createdAt) });
+  for (const abono of await listarRecibos()) {
+    if (abono.customerId === null) continue;
+    (porCliente[abono.customerId] ??= []).push(abono);
   }
   return porCliente;
+}
+
+// Un recibo de abono. Devuelve null si no existe.
+export async function obtenerRecibo(id: number): Promise<AbonoFiado | null> {
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  try {
+    const abono = await consultar<AbonoApi>(`/abonos/${id}`);
+    return { ...abono, createdAt: new Date(abono.createdAt) };
+  } catch (error) {
+    if (error instanceof ErrorApiFiado && error.message === "El recibo no existe.") return null;
+    throw error;
+  }
 }
 
 export async function listarAbonosCaja() {
@@ -98,16 +126,30 @@ export async function listarAbonosCaja() {
   return abonos.map((abono) => ({ ...abono, createdAt: new Date(abono.createdAt) }));
 }
 
+export type DatosAbono = {
+  monto: number;
+  metodo: "efectivo" | "tarjeta";
+  // Solo con tarjeta: últimos 4 dígitos y titular. Nunca el número completo.
+  tarjetaUltimos4?: string;
+  tarjetaTitular?: string;
+};
+
 export async function registrarAbono(
   customerId: number,
-  monto: number,
-  metodo: "efectivo" | "tarjeta",
-): Promise<Resultado> {
+  datos: DatosAbono,
+): Promise<{ ok: true; reciboId: number } | { ok: false; error: string }> {
+  const conTarjeta = datos.metodo === "tarjeta";
   try {
-    await consultar(`/clientes/${customerId}/abonos`, {
-      method: "POST", body: JSON.stringify({ amount: monto, paymentMethod: metodo }),
+    const abono = await consultar<{ id: number }>(`/clientes/${customerId}/abonos`, {
+      method: "POST",
+      body: JSON.stringify({
+        amount: datos.monto,
+        paymentMethod: datos.metodo,
+        cardLast4: conTarjeta ? datos.tarjetaUltimos4 : undefined,
+        cardHolder: conTarjeta ? datos.tarjetaTitular : undefined,
+      }),
     });
-    return { ok: true };
+    return { ok: true, reciboId: abono.id };
   } catch (error) {
     if (!(error instanceof ErrorApiFiado)) throw error;
     return { ok: false, error: error.message };
