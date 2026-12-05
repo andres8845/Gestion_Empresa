@@ -1,6 +1,7 @@
 import { Prisma } from '../generated/prisma/client.js';
 
-// Los abonos de clientes eliminados se conservan, sin alias, en auditoría.
+// Los abonos de clientes eliminados quedan en la tabla sin cliente (customer_id NULL).
+// Los borrados antes de esa migración se conservan, sin alias, en auditoría (versión 1).
 // El llamador debe leer dentro de una instantánea consistente de PostgreSQL.
 export async function readCashPayments(
   tx: Prisma.TransactionClient,

@@ -113,7 +113,7 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     await http.delete(`/fiado/clientes/${customer.id}`).expect(401);
     await http.post('/ventas/1/anular').send({ voidReason: 'Error de prueba' }).expect(401);
     await http.post(`/fiado/clientes/${customer.id}/abonos`).set('Cookie', cookie)
-      .send({ amount: 10, paymentMethod: 'tarjeta' }).expect(409);
+    .send({ amount: 10, paymentMethod: 'tarjeta', cardLast4: '1234', cardHolder: 'Ana Pérez' }).expect(409);
     await http.post('/caja/abrir').set('Cookie', cookie).send({ initialAmount: 500 }).expect(201);
     expect(await auditOf('apertura_caja')).toEqual([expect.objectContaining({
       targetTable: 'cash_register_sessions', operation: 'INSERT', changes: { before: null, after: expect.objectContaining({ initial_amount: 500 }) },
@@ -146,7 +146,22 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     expect(await auditOf('anulacion_venta')).toEqual([]);
     expect(Number((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock)).toBe(9);
     await http.post(`/fiado/clientes/${customer.id}/abonos`).set('Cookie', cookie)
-      .send({ amount: 40, paymentMethod: 'tarjeta', userId: 999999 }).expect(201);
+    .send({ amount: 40, paymentMethod: 'tarjeta' }).expect(400);
+    await http.post(`/fiado/clientes/${customer.id}/abonos`).set('Cookie', cookie)
+    .send({ amount: 40, paymentMethod: 'tarjeta', cardLast4: '12a4', cardHolder: 'Ana Pérez' }).expect(400);
+    await http.post(`/fiado/clientes/${customer.id}/abonos`).set('Cookie', cookie)
+    .send({ amount: 40, paymentMethod: 'tarjeta', cardLast4: '1234', cardHolder: ' ' }).expect(400);
+    const abonoTarjeta = (await http.post(`/fiado/clientes/${customer.id}/abonos`).set('Cookie', cookie)
+    .send({ amount: 40, paymentMethod: 'tarjeta', userId: 999999, cardLast4: ' 4321 ', cardHolder: '  Ana   Pérez ' })
+    .expect(201)).body.data;
+    expect(abonoTarjeta).toMatchObject({
+    amount: 40, balanceBefore: 40, balanceAfter: 0, cardLast4: '4321', cardHolder: 'Ana Pérez',
+    customerAlias: customer.aliasName,
+    });
+    const receipt = (await http.get(`/fiado/abonos/${abonoTarjeta.id}`).set('Cookie', cookie).expect(200)).body.data;
+    expect(receipt).toMatchObject({ id: abonoTarjeta.id, cardLast4: '4321', username: user.username });
+    await http.get('/fiado/abonos/999999999').set('Cookie', cookie).expect(404);
+    await http.get('/fiado/abonos/abc').set('Cookie', cookie).expect(400);
     const payments = (await http.get('/fiado/abonos').set('Cookie', cookie).expect(200)).body.data;
     expect(payments.filter((p: { customerId: number }) => p.customerId === customer.id)).toHaveLength(2);
     expect(payments.every((p: { amount: unknown }) => typeof p.amount === 'number')).toBe(true);
@@ -160,14 +175,18 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     const cashBefore = (await http.get('/fiado/abonos/caja').set('Cookie', cookie).expect(200)).body.data;
     await http.delete(`/fiado/clientes/${customer.id}`).set('Cookie', cookie).expect(200);
     expect(await prisma.creditCustomer.findUnique({ where: { id: customer.id } })).toBeNull();
-    expect(await prisma.creditPayment.count({ where: { customerId: customer.id } })).toBe(0);
+    // El recibo se conserva, pero sin nombre (RN-46).
+    const orphan = (await http.get(`/fiado/abonos/${abonoTarjeta.id}`).set('Cookie', cookie).expect(200)).body.data;
+    expect(orphan).toMatchObject({ customerId: null, customerAlias: null, amount: 40, cardLast4: '4321' });
     const cashAfter = (await http.get('/fiado/abonos/caja').set('Cookie', cookie).expect(200)).body.data;
     const total = (rows: { amount: number }[]) => rows.reduce((sum, row) => sum + row.amount, 0);
     expect(total(cashAfter)).toBe(total(cashBefore));
     const deleted = (await auditOf('eliminacion_fiado')).filter((row) => row.operation === 'DELETE');
-    expect(deleted.map((row) => row.targetTable).sort()).toEqual([
-      'credit_charges', 'credit_customers', 'credit_payments', 'credit_payments',
-    ]);
+    expect(deleted.map((row) => row.targetTable).sort()).toEqual(['credit_charges', 'credit_customers']);
+    const unlinked = (await auditOf('eliminacion_fiado')).filter((row) => row.targetTable === 'credit_payments');
+    expect(unlinked.map((row) => row.operation)).toEqual(['UPDATE', 'UPDATE']);
+    expect(JSON.stringify(unlinked.map((row) => row.changes))).not.toContain('4321');
+    expect(JSON.stringify(unlinked.map((row) => row.changes))).not.toContain('Ana');
     const audit = deleted.find((row) => row.targetTable === 'credit_customers')!;
     expect(audit.targetId).toBe(customer.id);
     expect(audit.details).not.toContain(suffix);

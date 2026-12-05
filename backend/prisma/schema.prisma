@@ -302,17 +302,23 @@ model CreditCharge {
 
 model CreditPayment {
   id                    Int                 @id @default(autoincrement())
-  customerId            Int                 @map("customer_id")
+  // Queda en NULL si se borra al cliente: el recibo se conserva sin nombre (RN-46).
+  customerId            Int?                @map("customer_id")
   cashRegisterSessionId Int                 @map("cash_register_session_id")
   amount                Decimal             @db.Decimal(10, 2)
   paymentMethod         CreditPaymentMethod @map("payment_method")
+  // Saldo del cliente antes y después del abono, para el recibo.
+  balanceBefore         Decimal?            @map("balance_before") @db.Decimal(10, 2)
+  balanceAfter          Decimal?            @map("balance_after") @db.Decimal(10, 2)
+  // Solo para abonos con tarjeta. Nunca el número completo ni el CVV.
+  cardLast4             String?             @map("card_last4") @db.VarChar(4)
+  cardHolder            String?             @map("card_holder") @db.VarChar(80)
   userId                Int                 @map("user_id")
   createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamp(6)
 
-  customer            CreditCustomer      @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  customer            CreditCustomer?     @relation(fields: [customerId], references: [id], onDelete: SetNull)
   cashRegisterSession CashRegisterSession @relation(fields: [cashRegisterSessionId], references: [id])
   user                User                @relation(fields: [userId], references: [id])
-
   @@map("credit_payments")
 }
 

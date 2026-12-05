@@ -1,4 +1,3 @@
-
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import type { Prisma } from '../generated/prisma/client.js';
 import { AuthService } from '../auth/auth.service.js';
@@ -36,8 +35,23 @@ export class CreditService {
     await this.auth.validateSession(token);
     const payments = await this.prisma.creditPayment.findMany({
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      include: receiptRelations,
     });
-    return payments.map((payment) => ({ ...payment, amount: payment.amount.toNumber() }));
+    return payments.map(toReceipt);
+  }
+
+  // Un recibo de abono. Si el cliente fue borrado, sale sin nombre.
+  async payment(token: string | undefined, id: number) {
+    await this.auth.validateSession(token);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      throw new BadRequestException({ success: false, message: 'El número de recibo es inválido.' });
+    }
+    const payment = await this.prisma.creditPayment.findUnique({
+      where: { id },
+      include: receiptRelations,
+    });
+    if (!payment) throw new NotFoundException({ success: false, message: 'El recibo no existe.' });
+    return toReceipt(payment);
   }
 
   async cashPayments(token?: string) {
@@ -49,7 +63,14 @@ export class CreditService {
     }, { isolationLevel: 'RepeatableRead' });
   }
 
-  async pay(token: string | undefined, id: number, amount: unknown, paymentMethod: unknown) {
+  async pay(
+    token: string | undefined,
+    id: number,
+    amount: unknown,
+    paymentMethod: unknown,
+    cardLast4?: unknown,
+    cardHolder?: unknown,
+  ) {
     const { id: userId } = await this.auth.validateSession(token);
     this.validateId(id);
     if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0 ||
@@ -58,6 +79,19 @@ export class CreditService {
     }
     if (paymentMethod !== 'efectivo' && paymentMethod !== 'tarjeta') {
       throw new BadRequestException({ success: false, message: 'Forma de pago inválida.' });
+    }
+    // Abono con tarjeta: se guardan solo los últimos 4 dígitos y el titular.
+    let card: { cardLast4: string; cardHolder: string } | null = null;
+    if (paymentMethod === 'tarjeta') {
+      const last4 = typeof cardLast4 === 'string' ? cardLast4.trim() : '';
+      const holder = typeof cardHolder === 'string' ? cardHolder.trim().replace(/\s+/g, ' ') : '';
+      if (!/^\d{4}$/.test(last4)) {
+        throw new BadRequestException({ success: false, message: 'Ingrese los últimos 4 dígitos de la tarjeta.' });
+      }
+      if (holder.length < 3 || holder.length > 80) {
+        throw new BadRequestException({ success: false, message: 'Ingrese el nombre del titular de la tarjeta.' });
+      }
+      card = { cardLast4: last4, cardHolder: holder };
     }
     return this.mutate(async (tx) => {
       const cash = await tx.cashRegisterSession.findFirst({
@@ -76,14 +110,21 @@ export class CreditService {
         throw new ConflictException({ success: false, message: 'El abono no puede pasar del saldo actual del cliente.' });
       }
       await setAuditContext(tx, userId, 'abono_fiado');
-      const payment = await tx.creditPayment.create({ data: {
-        customerId: id, cashRegisterSessionId: cash.id, userId,
-        amount, paymentMethod,
-      } });
+      const payment = await tx.creditPayment.create({
+        data: {
+          customerId: id, cashRegisterSessionId: cash.id, userId,
+          amount, paymentMethod,
+          balanceBefore: customer.balance,
+          balanceAfter: customer.balance.minus(amount),
+          cardLast4: card?.cardLast4 ?? null,
+          cardHolder: card?.cardHolder ?? null,
+        },
+        include: receiptRelations,
+      });
       await tx.creditCustomer.update({ where: { id }, data: {
         balance: { decrement: amount }, lastMovementAt: payment.createdAt,
       } });
-      return { ...payment, amount: payment.amount.toNumber() };
+      return toReceipt(payment);
     });
   }
 
@@ -97,15 +138,11 @@ export class CreditService {
       if (!customer.balance.isZero()) {
         throw new ConflictException({ success: false, message: 'Solo se puede borrar un cliente con saldo cero.' });
       }
-      // Conservar los importes por caja sin guardar el alias ni el historial personal.
-      const payments = await tx.creditPayment.findMany({
-        where: { customerId: id }, select: {
-          cashRegisterSessionId: true, paymentMethod: true, amount: true, createdAt: true,
-        },
-      });
-      const details = JSON.stringify({ version: 1, payments: payments.map((payment) => ({
-        ...payment, amount: payment.amount.toNumber(),
-      })) });
+      // Los abonos no se borran: quedan como recibos sin nombre (customer_id
+      // pasa a NULL), así siguen contando en la caja. Por eso la auditoría
+      // ya no copia los importes (versión 2); la versión 1 era para cuando
+      // los abonos se borraban junto con el cliente.
+      const details = JSON.stringify({ version: 2 });
       await setAuditContext(tx, userId, 'eliminacion_fiado', details);
       await tx.creditCustomer.delete({ where: { id } });
     });
@@ -127,4 +164,24 @@ export class CreditService {
       throw error;
     }
   }
+}
+
+// Datos relacionados que necesita un recibo de abono.
+const receiptRelations = {
+  customer: { select: { aliasName: true } },
+  user: { select: { username: true } },
+} as const;
+
+type PaymentWithRelations = Prisma.CreditPaymentGetPayload<{ include: typeof receiptRelations }>;
+
+function toReceipt(payment: PaymentWithRelations) {
+  const { customer, user, ...rest } = payment;
+  return {
+    ...rest,
+    amount: rest.amount.toNumber(),
+    balanceBefore: rest.balanceBefore?.toNumber() ?? null,
+    balanceAfter: rest.balanceAfter?.toNumber() ?? null,
+    customerAlias: customer?.aliasName ?? null,
+    username: user.username,
+  };
 }
