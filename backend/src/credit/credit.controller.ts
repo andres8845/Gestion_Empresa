@@ -1,4 +1,3 @@
-
 import { Body, Controller, Delete, Get, Header, Param, Post, Req } from '@nestjs/common';
 import { ApiBody, ApiTags, ApiCookieAuth, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import type { Request } from 'express';
@@ -69,22 +68,40 @@ export class CreditController {
     return { success: true, data: await this.creditService.cashPayments(readSessionToken(request.headers.cookie)) };
   }
 
+  @Get('abonos/:id')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'Consultar un recibo de abono', description: 'Devuelve el abono con el cliente (null si fue borrado), el usuario, los saldos antes y después, y los datos mínimos de la tarjeta.' })
+  @ApiResponse({ status: 200, description: 'Recibo encontrado.' })
+  @ApiResponse({ status: 404, description: 'El recibo no existe.' })
+  async payment(@Req() request: Request, @Param('id') id: string) {
+    return { success: true, data: await this.creditService.payment(readSessionToken(request.headers.cookie), Number(id)) };
+  }
+
   @Post('clientes/:id/abonos')
   @ApiOperation({ summary: 'Registrar abono', description: 'Guarda el abono y descuenta el saldo en una transacción. Requiere caja abierta para ambos métodos de pago.' })
   @ApiBody({ schema: { type: 'object', required: ['amount', 'paymentMethod'], properties: {
     amount: { type: 'number', minimum: 0.01, multipleOf: 0.01, example: 25 },
     paymentMethod: { type: 'string', enum: ['efectivo', 'tarjeta'] },
+    cardLast4: { type: 'string', example: '1234', description: 'Obligatorio con tarjeta.' },
+    cardHolder: { type: 'string', example: 'Juan Pérez', description: 'Obligatorio con tarjeta.' },
   } } })
   @ApiResponse({ status: 201, description: 'Abono registrado.' })
   @ApiResponse({ status: 400, description: 'Monto, método o ID inválido.' })
   @ApiResponse({ status: 404, description: 'Cliente inexistente.' })
   @ApiResponse({ status: 409, description: 'Sin caja abierta, saldo insuficiente o conflicto concurrente.' })
-  async pay(@Req() request: Request, @Param('id') id: string, @Body() body: { amount?: unknown; paymentMethod?: unknown }) {
-    return { success: true, data: await this.creditService.pay(readSessionToken(request.headers.cookie), Number(id), body?.amount, body?.paymentMethod) };
+  async pay(
+    @Req() request: Request,
+    @Param('id') id: string,
+    @Body() body: { amount?: unknown; paymentMethod?: unknown; cardLast4?: unknown; cardHolder?: unknown },
+  ) {
+    return { success: true, data: await this.creditService.pay(
+      readSessionToken(request.headers.cookie), Number(id),
+      body?.amount, body?.paymentMethod, body?.cardLast4, body?.cardHolder,
+    ) };
   }
 
   @Delete('clientes/:id')
-  @ApiOperation({ summary: 'Eliminar cliente sin deuda', description: 'Elimina el cliente, cargos y abonos. Conserva las ventas y una auditoría sin alias con los totales de abonos por caja.' })
+  @ApiOperation({ summary: 'Eliminar cliente sin deuda', description: 'Elimina el cliente y sus cargos. Sus abonos se conservan como recibos sin nombre, y las ventas quedan en el historial.' })
   @ApiResponse({ status: 200, description: 'Cliente eliminado.' })
   @ApiResponse({ status: 400, description: 'ID inválido.' })
   @ApiResponse({ status: 404, description: 'Cliente inexistente.' })
