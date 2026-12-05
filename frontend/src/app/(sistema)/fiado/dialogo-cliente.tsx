@@ -1,11 +1,13 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Banknote, CreditCard, UserX } from "lucide-react";
+import { Banknote, CircleCheck, CreditCard, ReceiptText, UserX } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { formatearFechaHora, formatearLempiras } from "@/lib/formato";
-import { parsearMonto } from "@/lib/cobro/pago";
+import { parsearMonto, validarTarjeta } from "@/lib/cobro/pago";
+import { numeroRecibo } from "@/lib/factura/recibo";
 import type { AbonoFiado, ClienteFiado } from "@/lib/api/fiado";
 import { eliminarClienteAction, registrarAbonoAction } from "./actions";
 
@@ -16,10 +18,14 @@ type Props = {
 };
 
 // Detalle de un cliente: registrar abonos (RN-43) y borrarlo al pagar (RN-46).
+// Cada abono genera un recibo que se puede imprimir.
 export function DialogoCliente({ cliente, abonos, onCerrar }: Props) {
   const router = useRouter();
   const [monto, setMonto] = useState("");
   const [metodo, setMetodo] = useState<"efectivo" | "tarjeta">("efectivo");
+  const [ultimos4, setUltimos4] = useState("");
+  const [titular, setTitular] = useState("");
+  const [reciboNuevo, setReciboNuevo] = useState<number | null>(null);
   const [confirmarBorrado, setConfirmarBorrado] = useState(false);
   const [error, setError] = useState("");
   const [guardando, iniciar] = useTransition();
@@ -27,18 +33,27 @@ export function DialogoCliente({ cliente, abonos, onCerrar }: Props) {
   const montoNum = monto.trim() === "" ? null : parsearMonto(monto);
   const montoValido = montoNum !== null && montoNum > 0 && montoNum <= cliente.balance;
   const saldoDespues = montoValido ? cliente.balance - montoNum : null;
+  const errorTarjeta = metodo === "tarjeta" ? validarTarjeta(ultimos4, titular) : null;
 
   function abonar(e: React.FormEvent) {
     e.preventDefault();
-    if (!montoValido) return;
+    if (!montoValido || errorTarjeta) return;
     setError("");
+    setReciboNuevo(null);
     iniciar(async () => {
-      const r = await registrarAbonoAction(cliente.id, montoNum, metodo);
+      const r = await registrarAbonoAction(cliente.id, {
+        monto: montoNum,
+        metodo,
+        ...(metodo === "tarjeta" ? { tarjetaUltimos4: ultimos4.trim(), tarjetaTitular: titular.trim() } : {}),
+      });
       if (r.error) {
         setError(r.error);
         return;
       }
       setMonto("");
+      setUltimos4("");
+      setTitular("");
+      setReciboNuevo(r.reciboId ?? null);
       router.refresh();
     });
   }
@@ -68,6 +83,21 @@ export function DialogoCliente({ cliente, abonos, onCerrar }: Props) {
           <Dato titulo="Último movimiento" valor={cliente.lastMovementAt ? formatearFechaHora(cliente.lastMovementAt) : "—"} />
         </div>
 
+        {/* ---------- Abono recién guardado ---------- */}
+        {reciboNuevo !== null && (
+          <div className="flex items-center justify-between gap-3 rounded-xl bg-marca/10 px-4 py-3 text-marca">
+            <p className="flex items-center gap-2 font-semibold">
+              <CircleCheck size={20} /> Abono guardado
+            </p>
+            <Link
+              href={`/fiado/abonos/${reciboNuevo}/recibo`}
+              className="flex items-center gap-2 rounded-lg bg-marca px-3 py-2 text-sm font-semibold text-white hover:bg-marca-oscuro"
+            >
+              <ReceiptText size={16} /> Ver recibo
+            </Link>
+          </div>
+        )}
+
         {/* ---------- Registrar abono ---------- */}
         {cliente.balance > 0 && (
           <form onSubmit={abonar} className="flex flex-col gap-3 rounded-xl border border-borde p-4">
@@ -80,6 +110,7 @@ export function DialogoCliente({ cliente, abonos, onCerrar }: Props) {
                   onChange={(e) => {
                     setMonto(e.target.value);
                     setError("");
+                    setReciboNuevo(null);
                   }}
                   autoFocus
                   inputMode="decimal"
@@ -120,6 +151,33 @@ export function DialogoCliente({ cliente, abonos, onCerrar }: Props) {
               ))}
             </div>
 
+            {/* Con tarjeta solo se guardan los últimos 4 dígitos y el titular. */}
+            {metodo === "tarjeta" && (
+              <div className="grid grid-cols-[8rem_1fr] gap-2">
+                <label className="flex flex-col gap-1 text-sm">
+                  Últimos 4 dígitos
+                  <input
+                    value={ultimos4}
+                    onChange={(e) => setUltimos4(e.target.value.replace(/\D/g, "").slice(0, 4))}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="1234"
+                    className="h-11 rounded-lg border border-borde px-3 font-mono text-base tracking-widest outline-none focus:border-marca focus:ring-2 focus:ring-marca/30"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-sm">
+                  Nombre del titular
+                  <input
+                    value={titular}
+                    onChange={(e) => setTitular(e.target.value.slice(0, 80))}
+                    autoComplete="off"
+                    placeholder="Como aparece en la tarjeta"
+                    className="h-11 rounded-lg border border-borde px-3 text-base outline-none focus:border-marca focus:ring-2 focus:ring-marca/30"
+                  />
+                </label>
+              </div>
+            )}
+
             {monto.trim() !== "" && !montoValido && (
               <p className="text-sm text-aviso">
                 El abono debe ser mayor a cero y no pasar de {formatearLempiras(cliente.balance)}.
@@ -134,7 +192,7 @@ export function DialogoCliente({ cliente, abonos, onCerrar }: Props) {
 
             <button
               type="submit"
-              disabled={!montoValido || guardando}
+              disabled={!montoValido || errorTarjeta !== null || guardando}
               className="h-11 rounded-lg bg-marca font-semibold text-white hover:bg-marca-oscuro disabled:opacity-50"
             >
               {guardando ? "Guardando..." : "Registrar abono"}
@@ -148,12 +206,24 @@ export function DialogoCliente({ cliente, abonos, onCerrar }: Props) {
             <p className="mb-2 font-semibold">Abonos</p>
             <ul className="flex flex-col divide-y divide-borde/60 rounded-xl border border-borde">
               {abonos.map((a) => (
-                <li key={a.id} className="flex justify-between px-4 py-2 text-sm">
+                <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-2 text-sm">
                   <span>
                     {formatearFechaHora(a.createdAt)} ·{" "}
-                    <span className="text-texto-suave">{a.paymentMethod === "efectivo" ? "Efectivo" : "Tarjeta"}</span>
+                    <span className="text-texto-suave">
+                      {a.paymentMethod === "efectivo" ? "Efectivo" : "Tarjeta"}
+                      {a.cardLast4 && ` ****${a.cardLast4}`}
+                    </span>
                   </span>
-                  <span className="font-semibold tabular-nums">{formatearLempiras(a.amount)}</span>
+                  <span className="flex items-center gap-3">
+                    <span className="font-semibold tabular-nums">{formatearLempiras(a.amount)}</span>
+                    <Link
+                      href={`/fiado/abonos/${a.id}/recibo`}
+                      title={`Recibo ${numeroRecibo(a.id)}`}
+                      className="rounded-lg border border-borde px-2 py-1 text-xs font-semibold hover:border-marca hover:text-marca"
+                    >
+                      Recibo
+                    </Link>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -185,8 +255,9 @@ export function DialogoCliente({ cliente, abonos, onCerrar }: Props) {
             ) : (
               <div className="flex flex-col gap-3">
                 <p className="text-sm">
-                  Se borrará <strong>{cliente.aliasName}</strong> con todos sus cargos y abonos.
-                  Sus ventas quedan en el historial, pero sin su nombre. <strong>No se puede deshacer.</strong>
+                  Se borrará <strong>{cliente.aliasName}</strong> con todos sus cargos.
+                  Sus ventas y recibos de abono quedan en el historial, pero sin su nombre.{" "}
+                  <strong>No se puede deshacer.</strong>
                 </p>
                 <div className="flex gap-2">
                   <button
