@@ -49,14 +49,14 @@ export function PantallaSugerencias({
       leadDays: Number(form.get('leadDays')),
       safetyPercent: Number(form.get('safetyPercent')),
     };
-    const generar =
-      ((event.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null)
-        ?.value === 'ia';
+    // Un solo botón: recalcula y, si Gemini está configurado, también pide
+    // la interpretación con IA. Sin llave de Gemini solo se ven los cálculos.
+    // El resultado se ve en la tarjeta de abajo; no se abre ninguna ventana.
     setError('');
     startTransition(async () => {
       const resultado = await analizarSugerenciasAction(
         settings,
-        generar,
+        true,
       ).catch((error): ResultadoSugerencias => {
         unstable_rethrow(error);
         return {
@@ -66,7 +66,6 @@ export function PantallaSugerencias({
       });
       if (resultado.data) {
         setAnalisis(resultado.data);
-        if (generar) setMostrarAnalisis(true);
       } else setError(resultado.error ?? 'No se pudo completar el análisis.');
     });
   }
@@ -136,30 +135,17 @@ export function PantallaSugerencias({
           </label>
           <button
             type="submit"
-            value="calcular"
-            className="flex items-center gap-2 rounded-lg border border-borde px-4 py-2 text-sm font-medium disabled:opacity-50"
-          >
-            <RefreshCw size={16} />
-            Actualizar cálculos
-          </button>
-          <button
-            type="submit"
-            value="ia"
-            disabled={
-              pending ||
-              !analisis?.ai.configured ||
-              !items.length ||
-              !analisis.firstSaleAt
-            }
             className="flex items-center gap-2 rounded-lg bg-marca px-4 py-2 text-sm font-medium text-white hover:bg-marca-oscuro disabled:opacity-50"
           >
-            <Sparkles size={16} />
-            Generar análisis con IA
+            <RefreshCw size={16} className={pending ? 'animate-spin' : ''} />
+            {pending ? 'Actualizando...' : 'Actualizar análisis'}
           </button>
         </fieldset>
         <p className="mt-3 text-sm text-texto-suave">
-          Actualizar cálculos no consume IA. Los valores iniciales son
-          supuestos: ajústelos al plazo real de su proveedor.
+          Recalcula qué comprar con las ventas y el stock de hoy
+          {analisis?.ai.configured ? ' y agrega la explicación de la IA' : ''}.
+          Los valores iniciales son supuestos: ajústelos al plazo real de su
+          proveedor.
         </p>
       </form>
       <div role="status" aria-live="polite">
@@ -201,6 +187,10 @@ export function PantallaSugerencias({
                 {analisis.ai.summary
                   ? 'Análisis de IA disponible'
                   : 'Cálculos disponibles'}
+              </span>
+              <span className="mt-2 ml-2 inline-block text-xs text-texto-suave">
+                Actualizado el{' '}
+                {formatearFechaHora(new Date(analisis.generatedAt))}
               </span>
             </span>
             <ChevronRight
@@ -264,7 +254,11 @@ export function PantallaSugerencias({
                     </p>
                   )}
                   <p className="mt-2 text-sm text-texto-suave">
-                    {analisis.ai.message}
+                    {analisis.ai.status === 'not_generated' &&
+                    analisis.ai.configured &&
+                    analisis.firstSaleAt
+                      ? 'Pulse Actualizar análisis para que la IA interprete estas recomendaciones.'
+                      : analisis.ai.message}
                   </p>
                   {analisis.ai.generatedAt && (
                     <p className="mt-2 text-xs text-texto-suave">

@@ -21,7 +21,7 @@ export default function VentasPage({ searchParams }: PageProps<"/ventas">) {
       <div>
         <h1 className="text-2xl font-bold">Ventas</h1>
         <p className="text-texto-suave">
-          Facturas de venta y recibos de abono de fiado. Desde aquí puede imprimirlos o anular una venta.
+          Facturas de venta y recibos de abono de fiado. Desde aquí puede verlos e imprimirlos.
         </p>
       </div>
 

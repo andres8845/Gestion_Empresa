@@ -1,12 +1,14 @@
-
 import {
+  Body,
   Controller,
   Get,
   Header,
+  Post,
   Req,
 } from '@nestjs/common';
 
 import {
+  ApiBody,
   ApiCookieAuth,
   ApiOperation,
   ApiResponse,
@@ -62,6 +64,41 @@ export class CategoriesController {
     const token = readSessionToken(request.headers.cookie);
 
     const data = await this.categories.list(token);
+
+    return {
+      success: true,
+      data,
+    };
+  }
+
+  @Post()
+  @ApiCookieAuth('md_session')
+  @ApiOperation({
+    summary: 'Crear categoría',
+    description: 'Crea una categoría nueva. El nombre no se puede repetir (sin importar mayúsculas).',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['name'],
+      properties: { name: { type: 'string', minLength: 2, maxLength: 50, example: 'Limpieza' } },
+    },
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Categoría creada.',
+    content: { 'application/json': { example: { success: true, data: { id: 5, name: 'Limpieza' } } } },
+  })
+  @ApiResponse({ status: 400, description: 'Nombre vacío, muy corto o muy largo.' })
+  @ApiResponse({ status: 401, description: 'Sesión ausente, inválida o expirada.' })
+  @ApiResponse({ status: 409, description: 'Ya existe una categoría con ese nombre.' })
+  async create(
+    @Req() request: Request,
+    @Body() body: { name?: unknown },
+  ) {
+    const token = readSessionToken(request.headers.cookie);
+
+    const data = await this.categories.create(token, body?.name);
 
     return {
       success: true,
