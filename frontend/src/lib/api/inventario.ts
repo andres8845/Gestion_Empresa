@@ -41,6 +41,10 @@ export type DatosProducto = {
   requiresAgeVerification: boolean;
   isActive: boolean;
   stockInicial: number;
+  // Solo al crear: si es paquete, de qué producto suelto y cuántas unidades trae.
+  // El paquete no tiene stock propio: al venderlo se descuenta del producto suelto.
+  paqueteDe: number | null;
+  unidadesPorPaquete: number;
 };
 
 export type Resultado =
@@ -205,6 +209,35 @@ function validarProducto(
     return "El stock mínimo debe expresarse en unidades enteras.";
   }
 
+  if (idActual === null && datos.paqueteDe !== null) {
+    const base = todos.find((p) => p.id === datos.paqueteDe);
+
+    if (!base || !base.isActive || base.parentProductId !== null) {
+      return "Elija un producto suelto activo para el paquete.";
+    }
+
+    if (datos.unitType !== "unidad") {
+      return "Un paquete se vende por unidad.";
+    }
+
+    const unidades = datos.unidadesPorPaquete;
+
+    if (
+      !Number.isFinite(unidades) ||
+      unidades <= 0 ||
+      unidades > 9999 ||
+      redondear(unidades) !== unidades
+    ) {
+      return "Escriba cuánto trae el paquete (mayor a cero, máximo dos decimales).";
+    }
+
+    if (base.unitType === "unidad" && (!Number.isInteger(unidades) || unidades < 2)) {
+      return "Un paquete de un producto por unidad debe traer 2 o más unidades enteras.";
+    }
+
+    return null;
+  }
+
   if (idActual === null) {
     if (
       !Number.isFinite(datos.stockInicial) ||
@@ -259,6 +292,18 @@ export async function guardarProducto(
     requiresAgeVerification: datos.requiresAgeVerification,
     isActive: datos.isActive,
   };
+
+  // Crear paquete: usa el stock de su producto suelto, no tiene stock propio.
+  if (id === null && datos.paqueteDe !== null) {
+    return guardar("/productos", "POST", {
+      ...campos,
+      unitType: "unidad",
+      minStock: 0,
+      stock: 0,
+      parentProductId: datos.paqueteDe,
+      unitsPerPackage: datos.unidadesPorPaquete,
+    });
+  }
 
   // Crear producto.
   if (id === null) {
