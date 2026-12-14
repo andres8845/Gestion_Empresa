@@ -237,10 +237,10 @@ export function PantallaInventario({ productos, categorias }: Props) {
         <DialogoCategoria categorias={categorias} onCerrar={() => setAbierto(null)} />
       )}
       {abierto?.tipo === "nuevo" && (
-        <FormularioProducto producto={null} categorias={categorias} onCerrar={() => setAbierto(null)} />
+        <FormularioProducto producto={null} productos={productos} categorias={categorias} onCerrar={() => setAbierto(null)} />
       )}
       {abierto?.tipo === "editar" && (
-        <FormularioProducto producto={abierto.producto} categorias={categorias} onCerrar={() => setAbierto(null)} />
+        <FormularioProducto producto={abierto.producto} productos={productos} categorias={categorias} onCerrar={() => setAbierto(null)} />
       )}
       {(abierto?.tipo === "entrada" || abierto?.tipo === "ajuste") && (
         <DialogoStock producto={abierto.producto} modo={abierto.tipo} onCerrar={() => setAbierto(null)} />

@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
+import { Search } from "lucide-react";
 import { Modal } from "@/components/modal";
 import { parsearMonto } from "@/lib/cobro/pago";
 import type { Categoria, ProductoInventario } from "@/lib/api/inventario";
@@ -9,15 +10,22 @@ import { guardarProductoAction } from "./actions";
 
 type Props = {
   producto: ProductoInventario | null; // null = producto nuevo
+  productos: ProductoInventario[]; // para elegir el producto suelto de un paquete
   categorias: Categoria[];
   onCerrar: () => void;
 };
+
+function normalizar(texto: string) {
+  return texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+}
 
 const estiloCampo =
   "h-11 w-full rounded-lg border border-borde bg-white px-3 outline-none focus:border-marca focus:ring-2 focus:ring-marca/30";
 
 // Crear o editar un producto (RN-09 a RN-14).
-export function FormularioProducto({ producto, categorias, onCerrar }: Props) {
+// Al crear se puede marcar como paquete de otro producto: no tiene stock
+// propio y al venderlo se descuentan las unidades del producto suelto.
+export function FormularioProducto({ producto, productos, categorias, onCerrar }: Props) {
   const router = useRouter();
   const nuevo = producto === null;
   const [guardando, iniciar] = useTransition();
@@ -34,6 +42,27 @@ export function FormularioProducto({ producto, categorias, onCerrar }: Props) {
   const [isvRate, setIsvRate] = useState(producto?.isvRate ?? 15);
   const [edad, setEdad] = useState(producto?.requiresAgeVerification ?? false);
   const [activo, setActivo] = useState(producto?.isActive ?? true);
+  const [esPaquete, setEsPaquete] = useState(false);
+  const [baseId, setBaseId] = useState(0);
+  const [buscarBase, setBuscarBase] = useState("");
+  const [unidades, setUnidades] = useState("");
+
+  // Productos que pueden ser la base de un paquete: activos y que no son paquetes.
+  const sueltos = productos
+    .filter((p) => p.isActive && p.parentProductId === null)
+    .sort((a, b) => a.name.localeCompare(b.name, "es"));
+  const base = sueltos.find((p) => p.id === baseId);
+  // Buscador del producto suelto, por nombre o código.
+  const textoBase = normalizar(buscarBase);
+  const coincidencias = sueltos
+    .filter((p) => !textoBase || normalizar(`${p.name} ${p.code}`).includes(textoBase))
+    .slice(0, 8);
+  // Si se edita un paquete que ya existe, se muestra de qué producto es.
+  const baseExistente =
+    producto?.parentProductId != null
+      ? productos.find((p) => p.id === producto.parentProductId)
+      : undefined;
+  const esPaqueteExistente = producto?.parentProductId != null;
 
   function guardar(e: React.FormEvent) {
     e.preventDefault();
@@ -61,6 +90,22 @@ export function FormularioProducto({ producto, categorias, onCerrar }: Props) {
       return;
     }
 
+    const unidadesNum = esPaquete ? parsearMonto(unidades) : 1;
+    if (esPaquete) {
+      if (!base) {
+        setError("Elija el producto suelto que trae el paquete.");
+        return;
+      }
+      if (unidadesNum === null || unidadesNum <= 0) {
+        setError("Escriba cuánto trae el paquete.");
+        return;
+      }
+      if (base.unitType === "unidad" && (!Number.isInteger(unidadesNum) || unidadesNum < 2)) {
+        setError("El paquete debe traer 2 o más unidades enteras.");
+        return;
+      }
+    }
+
     iniciar(async () => {
       const resultado = await guardarProductoAction(
         {
@@ -74,7 +119,9 @@ export function FormularioProducto({ producto, categorias, onCerrar }: Props) {
           isvRate,
           requiresAgeVerification: edad,
           isActive: activo,
-          stockInicial: inicial,
+          stockInicial: esPaquete ? 0 : inicial,
+          paqueteDe: nuevo && esPaquete ? baseId : null,
+          unidadesPorPaquete: esPaquete && unidadesNum !== null ? unidadesNum : 1,
         },
         producto?.id ?? null,
       );
@@ -94,6 +141,112 @@ export function FormularioProducto({ producto, categorias, onCerrar }: Props) {
       ancho="extra"
     >
       <form onSubmit={guardar} className="flex flex-col gap-4">
+        {/* ---------- Paquete de otro producto ---------- */}
+        {nuevo && (
+          <div className="flex flex-col gap-3 rounded-lg border border-borde p-3">
+            <label className="flex items-center gap-2 font-medium">
+              <input
+                type="checkbox"
+                checked={esPaquete}
+                onChange={(e) => {
+                  setEsPaquete(e.target.checked);
+                  if (e.target.checked) setUnitType("unidad");
+                }}
+                className="h-4 w-4 accent-marca"
+              />
+              Es un paquete de otro producto
+            </label>
+            {esPaquete && (
+              <div className="grid grid-cols-3 items-start gap-3">
+                <div className="col-span-2 flex flex-col gap-1.5">
+                  <label htmlFor="base" className="text-sm font-medium">
+                    Producto suelto
+                  </label>
+                  {base ? (
+                    <div className="flex h-11 items-center justify-between gap-2 rounded-lg border border-marca bg-marca/5 px-3">
+                      <span className="truncate">
+                        {base.name} <span className="font-mono text-xs text-texto-suave">({base.code})</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setBaseId(0);
+                          setBuscarBase("");
+                        }}
+                        className="shrink-0 text-sm font-semibold text-marca hover:underline"
+                      >
+                        Cambiar
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex h-11 items-center gap-2 rounded-lg border border-borde bg-white px-3 focus-within:border-marca focus-within:ring-2 focus-within:ring-marca/30">
+                        <Search size={16} className="shrink-0 text-texto-suave" />
+                        <input
+                          id="base"
+                          value={buscarBase}
+                          onChange={(e) => setBuscarBase(e.target.value)}
+                          onKeyDown={(e) => {
+                            // Enter elige el primer resultado en vez de enviar el formulario.
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (coincidencias[0]) setBaseId(coincidencias[0].id);
+                            }
+                          }}
+                          autoComplete="off"
+                          placeholder="Buscar por nombre o código"
+                          className="h-full flex-1 bg-transparent outline-none"
+                        />
+                      </div>
+                      <ul
+                        aria-label="Resultados"
+                        className="max-h-48 overflow-y-auto rounded-lg border border-borde bg-white"
+                      >
+                        {coincidencias.length === 0 ? (
+                          <li className="px-3 py-2 text-sm text-texto-suave">No hay productos con ese nombre.</li>
+                        ) : (
+                          coincidencias.map((p) => (
+                            <li key={p.id}>
+                              <button
+                                type="button"
+                                onClick={() => setBaseId(p.id)}
+                                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-fondo"
+                              >
+                                <span>{p.name}</span>
+                                <span className="font-mono text-xs text-texto-suave">{p.code}</span>
+                              </button>
+                            </li>
+                          ))
+                        )}
+                      </ul>
+                    </>
+                  )}
+                </div>
+                <Campo
+                  etiqueta={base?.unitType === "libra" ? "Libras por paquete" : "Unidades por paquete"}
+                  id="unidades"
+                >
+                  <input
+                    id="unidades"
+                    value={unidades}
+                    onChange={(e) => setUnidades(e.target.value)}
+                    inputMode="decimal"
+                    placeholder="0"
+                    className={estiloCampo}
+                  />
+                </Campo>
+              </div>
+            )}
+          </div>
+        )}
+        {esPaqueteExistente && (
+          <p className="rounded-lg bg-fondo px-4 py-3 text-sm">
+            Este producto es un paquete de{" "}
+            <strong>{baseExistente?.name ?? "otro producto"}</strong> ({producto.unitsPerPackage} c/u).
+            Usa el stock de ese producto.
+          </p>
+        )}
+
         <div className="grid grid-cols-3 gap-3">
           <Campo etiqueta="Código" id="code" className="col-span-1">
             <input
@@ -142,8 +295,14 @@ export function FormularioProducto({ producto, categorias, onCerrar }: Props) {
               id="unidad"
               value={unitType}
               onChange={(e) => setUnitType(e.target.value as "unidad" | "libra")}
-              disabled={!nuevo}
-              title={nuevo ? undefined : "No se cambia en productos que ya existen, para no afectar el historial"}
+              disabled={!nuevo || esPaquete}
+              title={
+                esPaquete
+                  ? "Los paquetes se venden por unidad"
+                  : nuevo
+                    ? undefined
+                    : "No se cambia en productos que ya existen, para no afectar el historial"
+              }
               className={`${estiloCampo} disabled:bg-fondo`}
             >
               <option value="unidad">Unidad</option>
@@ -172,20 +331,26 @@ export function FormularioProducto({ producto, categorias, onCerrar }: Props) {
           </Campo>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Campo etiqueta={`Stock mínimo (${unitType === "libra" ? "libras" : "unidades"})`} id="minimo">
-            <input id="minimo" value={minimo} onChange={(e) => setMinimo(e.target.value)} inputMode="decimal" className={estiloCampo} />
-          </Campo>
-          {nuevo ? (
-            <Campo etiqueta={`Stock inicial (${unitType === "libra" ? "libras" : "unidades"})`} id="inicial">
-              <input id="inicial" value={stockInicial} onChange={(e) => setStockInicial(e.target.value)} inputMode="decimal" className={estiloCampo} />
+        {esPaquete || esPaqueteExistente ? (
+          <p className="text-sm text-texto-suave">
+            Los paquetes no tienen stock propio: al venderlos se descuenta del producto suelto.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            <Campo etiqueta={`Stock mínimo (${unitType === "libra" ? "libras" : "unidades"})`} id="minimo">
+              <input id="minimo" value={minimo} onChange={(e) => setMinimo(e.target.value)} inputMode="decimal" className={estiloCampo} />
             </Campo>
-          ) : (
-            <p className="self-end pb-3 text-sm text-texto-suave">
-              El stock se cambia con los botones Entrada o Ajustar.
-            </p>
-          )}
-        </div>
+            {nuevo ? (
+              <Campo etiqueta={`Stock inicial (${unitType === "libra" ? "libras" : "unidades"})`} id="inicial">
+                <input id="inicial" value={stockInicial} onChange={(e) => setStockInicial(e.target.value)} inputMode="decimal" className={estiloCampo} />
+              </Campo>
+            ) : (
+              <p className="self-end pb-3 text-sm text-texto-suave">
+                El stock se cambia con los botones Entrada o Ajustar.
+              </p>
+            )}
+          </div>
+        )}
 
         <div className="flex flex-col gap-2 rounded-lg bg-fondo p-3">
           <label className="flex items-center gap-2">
