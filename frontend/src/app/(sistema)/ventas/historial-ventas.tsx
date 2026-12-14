@@ -2,14 +2,12 @@
 
 import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
-import { Ban, ChevronDown, ChevronRight, ReceiptText, Search } from "lucide-react";
+import { ChevronDown, ChevronRight, ReceiptText, Search } from "lucide-react";
 import { formatearFechaHora, formatearLempiras } from "@/lib/formato";
 import { redondear } from "@/lib/cobro/carrito";
 import type { Venta } from "@/lib/api/ventas";
-import { DialogoAnular } from "./dialogo-anular";
 
 type Periodo = "hoy" | "ayer" | "semana" | "todas";
-type Estado = "todas" | "activa" | "anulada";
 type Metodo = "todos" | "efectivo" | "tarjeta" | "fiado";
 
 const nombresPago = { efectivo: "Efectivo", tarjeta: "Tarjeta", fiado: "Fiado" } as const;
@@ -30,11 +28,9 @@ type Props = {
 
 export function HistorialVentas({ ventas, limite }: Props) {
   const [periodo, setPeriodo] = useState<Periodo>("hoy");
-  const [estado, setEstado] = useState<Estado>("todas");
   const [metodo, setMetodo] = useState<Metodo>("todos");
   const [busqueda, setBusqueda] = useState("");
   const [abierta, setAbierta] = useState<number | null>(null);
-  const [anulando, setAnulando] = useState<Venta | null>(null);
 
   // ---------- Filtros ----------
   const filtradas = useMemo(() => {
@@ -48,7 +44,6 @@ export function HistorialVentas({ ventas, limite }: Props) {
       if (periodo === "hoy" && dia !== hoy) return false;
       if (periodo === "ayer" && dia !== ayer) return false;
       if (periodo === "semana" && dia < semana) return false;
-      if (estado !== "todas" && v.status !== estado) return false;
       if (metodo !== "todos" && !v.payments.some((p) => p.paymentMethod === metodo)) return false;
       if (buscado) {
         const enFactura = normalizar(v.invoiceNumber).includes(buscado);
@@ -58,7 +53,7 @@ export function HistorialVentas({ ventas, limite }: Props) {
       }
       return true;
     });
-  }, [ventas, periodo, estado, metodo, busqueda]);
+    }, [ventas, periodo, metodo, busqueda]);
 
   // ---------- Resumen (solo ventas activas) ----------
   const resumen = useMemo(() => {
@@ -118,16 +113,6 @@ export function HistorialVentas({ ventas, limite }: Props) {
           ))}
         </div>
 
-        <select
-          value={estado}
-          onChange={(e) => setEstado(e.target.value as Estado)}
-          aria-label="Estado"
-          className="h-10 rounded-lg border border-borde bg-white px-3 text-sm"
-        >
-          <option value="todas">Activas y anuladas</option>
-          <option value="activa">Solo activas</option>
-          <option value="anulada">Solo anuladas</option>
-        </select>
 
         <select
           value={metodo}
@@ -243,16 +228,6 @@ export function HistorialVentas({ ventas, limite }: Props) {
                           >
                             Factura
                           </Link>
-                          {!anulada && (
-                            <button
-                              type="button"
-                              onClick={() => setAnulando(v)}
-                              className="flex items-center gap-1 rounded-lg border border-borde px-3 py-1.5 text-xs font-semibold text-peligro hover:border-peligro hover:bg-peligro/5"
-                            >
-                              <Ban size={14} />
-                              Anular
-                            </button>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -309,7 +284,7 @@ export function HistorialVentas({ ventas, limite }: Props) {
         </p>
       )}
 
-      {anulando && <DialogoAnular venta={anulando} onCerrar={() => setAnulando(null)} />}
+      
     </div>
   );
 }

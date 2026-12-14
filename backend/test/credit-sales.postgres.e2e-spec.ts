@@ -14,7 +14,7 @@ if (databaseUrl && !/(?:^|[_-])test(?:$|[_-])/i.test(new URL(databaseUrl).pathna
   throw new Error('COMMERCE_TEST_DATABASE_URL debe apuntar a una base aislada cuyo nombre incluya test.');
 }
 
-describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () => {
+describe.skipIf(!databaseUrl)('Fiado y facturas con PostgreSQL aislado', () => {
   let app: INestApplication;
   let prisma: PrismaService;
   let fixtureUserId: number | undefined;
@@ -61,7 +61,7 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     }
   });
 
-  it('persiste abonos y anulaciones, protege el saldo concurrente y conserva la contabilidad al borrar', async () => {
+  it('persiste abonos, numera facturas sin saltos, protege el saldo concurrente y conserva la contabilidad al borrar', async () => {
     const http = request(app.getHttpServer());
     const suffix = randomUUID();
     const username = `fiado.test.${suffix}`;
@@ -111,7 +111,8 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     }
     await http.post(`/fiado/clientes/${customer.id}/abonos`).send({ amount: 10, paymentMethod: 'efectivo' }).expect(401);
     await http.delete(`/fiado/clientes/${customer.id}`).expect(401);
-    await http.post('/ventas/1/anular').send({ voidReason: 'Error de prueba' }).expect(401);
+    // Las facturas ya no se pueden anular: la ruta no existe.
+    await http.post('/ventas/1/anular').send({ voidReason: 'Error de prueba' }).expect(404);
     await http.post(`/fiado/clientes/${customer.id}/abonos`).set('Cookie', cookie)
     .send({ amount: 10, paymentMethod: 'tarjeta', cardLast4: '1234', cardHolder: 'Ana Pérez' }).expect(409);
     await http.post('/caja/abrir').set('Cookie', cookie).send({ initialAmount: 500 }).expect(201);
@@ -142,7 +143,7 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     const simultaneous = await Promise.all([abonar(60), abonar(60)]);
     expect(simultaneous.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(Number((await prisma.creditCustomer.findUniqueOrThrow({ where: { id: customer.id } })).balance)).toBe(40);
-    await http.post(`/ventas/${sale.id}/anular`).set('Cookie', cookie).send({ voidReason: 'Anulación tras abono' }).expect(409);
+    await http.post(`/ventas/${sale.id}/anular`).set('Cookie', cookie).send({ voidReason: 'Anulación tras abono' }).expect(404);
     expect(await auditOf('anulacion_venta')).toEqual([]);
     expect(Number((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock)).toBe(9);
     await http.post(`/fiado/clientes/${customer.id}/abonos`).set('Cookie', cookie)
@@ -194,7 +195,7 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     await http.get(`/ventas/${sale.id}`).set('Cookie', cookie).expect(200);
 
     const alias = `c.${suffix}`;
-    const voidable = (await http.post('/ventas').set('Cookie', cookie).send({
+    const second = (await http.post('/ventas').set('Cookie', cookie).send({
       lineas: [{ productoId: product.id, cantidad: 1 }], edadVerificada: false,
       pago: { tarjeta: 0, fiado: 100, efectivoRecibido: 0 }, cliente: { tipo: 'nuevo', alias },
     }).expect(201)).body.data;
@@ -205,25 +206,21 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     );
     expect(customerCreation?.changes).toEqual({ before: null, after: expect.objectContaining({ id: other.id }) });
     expect(JSON.stringify(customerCreation?.changes)).not.toContain(alias);
-    await http.post(`/ventas/${voidable.id}/anular`).set('Cookie', cookie).send({ voidReason: '  Error   de cobro  ' }).expect(200);
-    await http.post(`/ventas/${voidable.id}/anular`).set('Cookie', cookie).send({ voidReason: 'Segundo intento' }).expect(409);
-    const voidAudit = await auditOf('anulacion_venta');
-    expect(voidAudit.map((row) => row.targetTable).sort()).toEqual([
-      'credit_charges', 'credit_customers', 'products', 'sales', 'stock_movements',
-    ]);
-    expect(voidAudit.find((row) => row.targetTable === 'sales')?.details).toBe('Error de cobro');
-    const stored = (await http.get(`/ventas/${voidable.id}`).set('Cookie', cookie).expect(200)).body.data;
-    expect(stored.status).toBe('anulada');
-    expect(stored.voidReason).toBe('Error de cobro');
-    expect(Number((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock)).toBe(9);
-    expect(Number((await prisma.creditCustomer.findUniqueOrThrow({ where: { id: other.id } })).balance)).toBe(0);
-    expect((await prisma.creditCustomer.findUniqueOrThrow({ where: { id: other.id } })).lastCreditAt).toBeNull();
-    expect(await prisma.stockMovement.count({ where: { saleId: voidable.id, movementType: 'anulacion' } })).toBe(1);
-    const history = (await http.get('/ventas?limit=100').set('Cookie', cookie).expect(200)).body.data;
-    expect(history.some((entry: { id: number; status: string }) => entry.id === voidable.id && entry.status === 'anulada')).toBe(true);
+    // Número del talonario: 000-001-01-00000001, correlativo y sin saltos.
+    const invoiceNumbers = [sale.invoiceNumber, second.invoiceNumber];
+    for (const number of invoiceNumbers) expect(number).toMatch(/^000-001-01-\d{8}$/);
+    const [firstNumber, secondNumber] = invoiceNumbers.map((n) => Number(n.slice(-8)));
+    expect(firstNumber).toBeGreaterThanOrEqual(1);
+    expect(secondNumber).toBe(firstNumber + 1);
+    await http.post(`/ventas/${second.id}/anular`).set('Cookie', cookie).send({ voidReason: 'Error de cobro' }).expect(404);
+    expect(await auditOf('anulacion_venta')).toEqual([]);
+    const stored = (await http.get(`/ventas/${second.id}`).set('Cookie', cookie).expect(200)).body.data;
+    expect(stored.status).toBe('activa');
+    expect(Number((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock)).toBe(8);
+    expect(Number((await prisma.creditCustomer.findUniqueOrThrow({ where: { id: other.id } })).balance)).toBe(100);
     const document = (await http.get('/api/docs-json').expect(200)).body;
     expect(document.paths['/fiado/clientes/{id}/abonos'].post).toBeDefined();
-    expect(document.paths['/ventas/{id}/anular'].post).toBeDefined();
+    expect(document.paths['/ventas/{id}/anular']).toBeUndefined();
 
     const pack = await prisma.product.create({ data: {
       code: `pack.${suffix}`, name: 'Paquete de prueba', categoryId: category.id,
@@ -239,9 +236,9 @@ describe.skipIf(!databaseUrl)('Fiado y anulaciones con PostgreSQL aislado', () =
     );
     expect(paymentAudit?.changes).toMatchObject({ after: { payment_method: 'tarjeta', amount: 50 } });
     expect(JSON.stringify(paymentAudit?.changes)).not.toMatch(/card_last4|card_holder/);
-    await prisma.product.update({ where: { id: pack.id }, data: { unitsPerPackage: 12 } });
-    await http.post(`/ventas/${packageSale.id}/anular`).set('Cookie', cookie).send({ voidReason: 'Devolución del paquete original' }).expect(200);
-    expect(Number((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock)).toBe(9);
+    // El paquete descuenta 6 unidades del producto base.
+    expect(Number((await prisma.product.findUniqueOrThrow({ where: { id: product.id } })).stock)).toBe(2);
+    expect(Number(packageSale.invoiceNumber.slice(-8))).toBe(secondNumber + 1);
 
     await http.put(`/productos/${product.id}`).set('Cookie', cookie).send({ isActive: false }).expect(200);
     await http.put(`/productos/${product.id}`).set('Cookie', cookie).send({ isActive: true }).expect(200);

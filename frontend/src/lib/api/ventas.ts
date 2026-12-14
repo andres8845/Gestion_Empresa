@@ -191,31 +191,3 @@ export async function listarVentas(
 
   return result.data.map(convertirVenta);
 }
-
-
-export type ResultadoAnulacion =
-  | { ok: true }
-  | { ok: false; error: string };
-
-// RN-36: la API valida y anula la venta de forma transaccional.
-export async function anularVenta(
-  id: number,
-  motivo: string,
-): Promise<ResultadoAnulacion> {
-  const headers = await obtenerHeaders();
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}/ventas/${id}/anular`, {
-      method: "POST", headers, body: JSON.stringify({ voidReason: motivo }), cache: "no-store",
-    });
-  } catch {
-    return { ok: false, error: "No se pudo confirmar la anulación. Actualice el historial antes de reintentar." };
-  }
-  if (response.status === 401) redirect("/login");
-  const result = await response.json().catch(() => null) as RespuestaApi<unknown> | null;
-  if (!response.ok || result?.success !== true) {
-    const message = result?.message;
-    return { ok: false, error: Array.isArray(message) ? message.join(". ") : message ?? "No se pudo anular la venta." };
-  }
-  return { ok: true };
-}

@@ -287,7 +287,7 @@ describe.skipIf(!databaseUrl)('Cierre real de caja con PostgreSQL', () => {
     await http()
       .post(`/fiado/clientes/${id}/abonos`)
       .set('Cookie', cookie)
-      .send({ amount: 10, paymentMethod: 'tarjeta' })
+      .send({ amount: 10, paymentMethod: 'tarjeta', cardLast4: '1234', cardHolder: 'Ana Pérez' })
       .expect(201);
     await http()
       .delete(`/fiado/clientes/${id}`)

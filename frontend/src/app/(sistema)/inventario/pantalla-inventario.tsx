@@ -1,16 +1,18 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ArrowDownToLine, IdCard, Package, Pencil, Plus, Search, SlidersHorizontal } from "lucide-react";
+import { ArrowDownToLine, IdCard, Package, Pencil, Plus, Search, SlidersHorizontal, Tags } from "lucide-react";
 import { formatearLempiras } from "@/lib/formato";
 import type { Categoria, ProductoInventario } from "@/lib/api/inventario";
 import { FormularioProducto } from "./formulario-producto";
 import { DialogoStock } from "./dialogo-stock";
+import { DialogoCategoria } from "./dialogo-categoria";
 
 type Filtro = "todos" | "bajo" | "negativo" | "inactivos";
 
 type Abierto =
   | { tipo: "nuevo" }
+  | { tipo: "categoria" }
   | { tipo: "editar"; producto: ProductoInventario }
   | { tipo: "entrada" | "ajuste"; producto: ProductoInventario };
 
@@ -82,14 +84,24 @@ export function PantallaInventario({ productos, categorias }: Props) {
           <h1 className="text-2xl font-bold">Inventario</h1>
           <p className="text-texto-suave">Productos, precios y existencias de la tienda.</p>
         </div>
-        <button
-          type="button"
-          onClick={() => setAbierto({ tipo: "nuevo" })}
-          className="flex h-11 items-center gap-2 rounded-lg bg-marca px-4 font-semibold text-white hover:bg-marca-oscuro"
-        >
-          <Plus size={20} />
-          Nuevo producto
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setAbierto({ tipo: "categoria" })}
+            className="flex h-11 items-center gap-2 rounded-lg border border-borde bg-white px-4 font-semibold hover:border-marca hover:text-marca"
+          >
+            <Tags size={20} />
+            Nueva categoría
+          </button>
+          <button
+            type="button"
+            onClick={() => setAbierto({ tipo: "nuevo" })}
+            className="flex h-11 items-center gap-2 rounded-lg bg-marca px-4 font-semibold text-white hover:bg-marca-oscuro"
+          >
+            <Plus size={20} />
+            Nuevo producto
+          </button>
+        </div>
       </div>
 
       {/* ---------- Alertas como filtros ---------- */}
@@ -221,6 +233,9 @@ export function PantallaInventario({ productos, categorias }: Props) {
         )}
       </div>
 
+      {abierto?.tipo === "categoria" && (
+        <DialogoCategoria categorias={categorias} onCerrar={() => setAbierto(null)} />
+      )}
       {abierto?.tipo === "nuevo" && (
         <FormularioProducto producto={null} categorias={categorias} onCerrar={() => setAbierto(null)} />
       )}
